@@ -1,2 +1,3 @@
 # The same line endings on every system. tests/docs.rs reads the text files.
 * text=auto eol=lf
+*.tex linguist-detectable=true
