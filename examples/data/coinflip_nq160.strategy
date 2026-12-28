@@ -1,0 +1,12 @@
+name = coinflip_nq160
+model = bracket
+tick_value = 5
+contracts = 1
+cost_rt = 2.58
+slip_ticks = 1
+trades_per_day = 4
+stop_ticks = 160
+target_ticks = 160
+step_ticks = 8
+edge_ticks = 0
+daily_profit_stop = 750

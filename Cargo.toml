@@ -1,0 +1,59 @@
+[workspace]
+resolver = "3"
+members = [".", "crates/propfirm-simulator-core", "crates/propfirm-simulator-mc"]
+# Commands without `-p` work on all three packages.
+default-members = [".", "crates/propfirm-simulator-core", "crates/propfirm-simulator-mc"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Daniil Tsimbalyuk"]
+repository = "https://github.com/Iamlel/propfirm-simulator"
+readme = "README.md"
+rust-version = "1.88"
+keywords = ["prop-firm", "trading", "futures", "monte-carlo", "simulation"]
+categories = ["finance", "simulation"]
+
+[workspace.dependencies]
+propfirm-simulator-core = { path = "crates/propfirm-simulator-core", version = "0.1.0" }
+propfirm-simulator-mc = { path = "crates/propfirm-simulator-mc", version = "0.1.0" }
+rayon = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+thiserror = "2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[package]
+name = "propfirm-simulator"
+description = "Simulates prop-firm accounts: pass rates, payouts and the value of a purchase, for any contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+rust-version.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+propfirm-simulator-core.workspace = true
+propfirm-simulator-mc.workspace = true
+# Only the command line tool uses these two.
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

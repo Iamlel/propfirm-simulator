@@ -1,0 +1,22 @@
+[package]
+name = "propfirm-simulator-mc"
+description = "Parallel Monte Carlo simulation of prop-firm accounts with built-in and custom price models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+rust-version.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+propfirm-simulator-core.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

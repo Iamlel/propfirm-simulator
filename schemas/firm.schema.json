@@ -1,0 +1,1428 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Iamlel/propfirm-simulator/main/schemas/firm.schema.json",
+  "title": "Firm file of propfirm-simulator",
+  "description": "Retail futures prop-firm contract rules as templates over account sizes. An array gives one entry per size unless a description below says otherwise. propfirm-simulator-core::catalog applies the same shapes and additionally checks array lengths, value ranges and the expanded plans.",
+  "type": "object",
+  "required": [
+    "firm",
+    "name",
+    "url",
+    "captured",
+    "accounts",
+    "plans"
+  ],
+  "properties": {
+    "firm": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[a-z0-9_-]+$",
+      "description": "Short machine-readable firm identifier (e.g. 'example')."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable firm display name."
+    },
+    "url": {
+      "type": "string",
+      "format": "uri",
+      "description": "Official firm homepage URL."
+    },
+    "captured": {
+      "type": "string",
+      "description": "ISO-8601 date (YYYY-MM-DD) when the rules were last captured."
+    },
+    "captured_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Optional ISO-8601 UTC timestamp of the last automated verification."
+    },
+    "source_urls": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Optional canonical source help-center URLs used by rule-drift checkers."
+    },
+    "content_sha256": {
+      "type": [
+        "string",
+        "object",
+        "null"
+      ],
+      "description": "Optional SHA-256 content hash(es) of fetched rule pages."
+    },
+    "us_eligible": {
+      "$ref": "#/$defs/maybeBool"
+    },
+    "accounts": {
+      "type": "object",
+      "properties": {
+        "max_eval": {
+          "$ref": "#/$defs/maybeCount"
+        },
+        "max_funded": {
+          "$ref": "#/$defs/maybeCount"
+        },
+        "max_total": {
+          "$ref": "#/$defs/maybeCount"
+        },
+        "copy_trading": {
+          "$ref": "#/$defs/maybeBoolOrString"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "commission_rt": {
+      "anyOf": [
+        {
+          "enum": [
+            "?",
+            null
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/maybeNum"
+          }
+        }
+      ]
+    },
+    "intraday_only": {
+      "$ref": "#/$defs/maybeBoolOrString"
+    },
+    "flat_by": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "news_restricted": {
+      "$ref": "#/$defs/maybeBoolOrString"
+    },
+    "not_catalogued": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "plans": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/planTemplate"
+      }
+    }
+  },
+  "$defs": {
+    "maybeNum": {
+      "description": "A number, null (the firm has no such rule) or \"?\" (unconfirmed).",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "const": "?"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "maybeAmount": {
+      "description": "A non-negative number, null or \"?\".",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "const": "?"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "maybePositive": {
+      "description": "A number above 0, null or \"?\".",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "const": "?"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "maybeShare": {
+      "description": "A share between 0 and 1, null or \"?\".",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "const": "?"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "maybeCoupon": {
+      "description": "Percentage off the full price (\"90%\"), the price paid with the coupon (34.70), or a list by monthly bill whose last entry repeats (\"90%,0%\" for the first month only, \"34.70,69.40,104.10\"). \"none\" is the full price, and null leaves the price at 'eval'.",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 1
+        },
+        {
+          "const": "none"
+        },
+        {
+          "type": "string",
+          "pattern": "^ *[0-9]+(\\.[0-9]+)?%?( *, *[0-9]+(\\.[0-9]+)?%?)* *$"
+        },
+        {
+          "const": "?"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "maybeCount": {
+      "description": "A whole number >= 0, null or \"?\".",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "const": "?"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "maybeBool": {
+      "enum": [
+        true,
+        false,
+        "?",
+        null
+      ]
+    },
+    "maybeBoolOrString": {
+      "type": [
+        "boolean",
+        "string",
+        "null"
+      ]
+    },
+    "drawdown": {
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "const": "?"
+        }
+      ]
+    },
+    "target": {
+      "description": "Profit target. \"?\" is replaced by 6% of the account size and recorded as assumed.",
+      "anyOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "const": "?"
+        }
+      ]
+    },
+    "resetFee": {
+      "description": "A fee, or \"eval\" for the same price as a new evaluation.",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "enum": [
+            "eval",
+            "?",
+            null
+          ]
+        }
+      ]
+    },
+    "evalConsistency": {
+      "description": "Largest allowed share of profit from one day. \"special\" marks a rule the engine only approximates (0.5 of total, recorded as assumed).",
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "enum": [
+            "special",
+            "?",
+            null
+          ]
+        }
+      ]
+    },
+    "ladderRow": {
+      "description": "[profit at or above which the row applies, minis].",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "number",
+          "minimum": 0
+        }
+      ]
+    },
+    "ladder": {
+      "description": "Scaling ladder ordered by profit.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/ladderRow"
+      }
+    },
+    "contracts": {
+      "description": "One ladder for every size, e.g. [[0, 2], [1500, 3]], or one ladder per size, e.g. [[[0, 2]], [[0, 5]]].",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ladder"
+        },
+        {
+          "const": "?"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ladder"
+              },
+              {
+                "const": "?"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "splitTier": {
+      "description": "[cumulative gross up to which the tier applies (null for no limit), trader's share].",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "prefixItems": [
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      ]
+    },
+    "splitTiers": {
+      "description": "Tiers with ascending limits. The last one is open: its limit is null.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/splitTier"
+      }
+    },
+    "splitValue": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "const": "?"
+        },
+        {
+          "$ref": "#/$defs/splitTiers"
+        }
+      ]
+    },
+    "split": {
+      "description": "A share, shared tiers such as [[10000, 1.0], [null, 0.9]], or one entry (share or tiers) per size.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/splitValue"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/splitValue"
+          }
+        }
+      ]
+    },
+    "splitAbove": {
+      "anyOf": [
+        {
+          "enum": [
+            "?",
+            null
+          ]
+        },
+        {
+          "type": "object",
+          "description": "Another split above a balance level or a payout size (exactly one of the two).",
+          "properties": {
+            "profit_level": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "exclusiveMinimum": 0
+            },
+            "payout_size": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "exclusiveMinimum": 0
+            },
+            "split": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "split"
+          ],
+          "oneOf": [
+            {
+              "required": [
+                "profit_level"
+              ],
+              "properties": {
+                "profit_level": {
+                  "type": "number"
+                },
+                "payout_size": {
+                  "type": "null"
+                }
+              }
+            },
+            {
+              "required": [
+                "payout_size"
+              ],
+              "properties": {
+                "payout_size": {
+                  "type": "number"
+                },
+                "profit_level": {
+                  "type": "null"
+                }
+              }
+            }
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "amountByPayout": {
+      "description": "One value, one value per size, or one list per size whose entries apply to payout 1, 2, ... (the last entry repeats).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/maybeAmount"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/maybeAmount"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/maybeAmount"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "capByPayout": {
+      "description": "One value, one value per size, or one list per size whose entries apply to payout 1, 2, ... (the last entry repeats).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/maybePositive"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/maybePositive"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/maybePositive"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "shareByPayout": {
+      "description": "One value, one value per size, or one list per size whose entries apply to payout 1, 2, ... (the last entry repeats).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/maybeShare"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/maybeShare"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/maybeShare"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "billing": {
+      "enum": [
+        "once",
+        "monthly",
+        "?",
+        null
+      ]
+    },
+    "ddRef": {
+      "enum": [
+        "static",
+        "eod",
+        "intraday",
+        "?"
+      ]
+    },
+    "breach": {
+      "enum": [
+        "intraday",
+        "eod",
+        "?",
+        null
+      ]
+    },
+    "dllAction": {
+      "enum": [
+        "soft",
+        "hard",
+        "?",
+        null
+      ]
+    },
+    "consBase": {
+      "enum": [
+        "total",
+        "target",
+        "top3_vs_best",
+        "?",
+        null
+      ],
+      "description": "\"top3_vs_best\" is only accepted together with consistency \"special\"."
+    },
+    "consAction": {
+      "enum": [
+        "extend",
+        "fail",
+        "?",
+        null
+      ]
+    },
+    "consScope": {
+      "enum": [
+        "cycle",
+        "perpetual",
+        "gross",
+        "?",
+        null
+      ]
+    },
+    "fracBase": {
+      "enum": [
+        "balance",
+        "cycle",
+        "?",
+        null
+      ]
+    },
+    "fees": {
+      "type": "object",
+      "required": [
+        "eval"
+      ],
+      "properties": {
+        "eval": {
+          "description": "Price of the evaluation without the coupon. If this is a sale price instead, 'list' has the full price. \"?\" is replaced by 'list' where that is known and recorded as assumed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "list": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "coupon": {
+          "description": "The coupon that the firm currently offers. Every simulation uses it. One value for all sizes or one per size.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeCoupon"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeCoupon"
+              }
+            }
+          ]
+        },
+        "billing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/billing"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/billing"
+              }
+            }
+          ]
+        },
+        "reset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/resetFee"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/resetFee"
+              }
+            }
+          ]
+        },
+        "activation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "funded_monthly": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "payout": {
+      "type": "object",
+      "required": [
+        "split"
+      ],
+      "properties": {
+        "min_days": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeCount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeCount"
+              }
+            }
+          ]
+        },
+        "win_days": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeCount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeCount"
+              }
+            }
+          ]
+        },
+        "win_day_min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "consistency": {
+          "$ref": "#/$defs/shareByPayout"
+        },
+        "cons_scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/consScope"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/consScope"
+              }
+            }
+          ]
+        },
+        "buffer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "buffer_withdrawable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeBool"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeBool"
+              }
+            }
+          ]
+        },
+        "min_profit": {
+          "$ref": "#/$defs/amountByPayout"
+        },
+        "frac": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeShare"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeShare"
+              }
+            }
+          ]
+        },
+        "frac_base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/fracBase"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/fracBase"
+              }
+            }
+          ]
+        },
+        "min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "max": {
+          "$ref": "#/$defs/capByPayout"
+        },
+        "split": {
+          "$ref": "#/$defs/split"
+        },
+        "split_above": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/splitAbove"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/splitAbove"
+              }
+            }
+          ]
+        },
+        "cycle_days": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "max_count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeCount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeCount"
+              }
+            }
+          ]
+        },
+        "floor_after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeNum"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeNum"
+              }
+            }
+          ]
+        },
+        "fee": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "fee_pct": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeShare"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeShare"
+              }
+            }
+          ]
+        },
+        "lifetime_cap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "monthly_cap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "new_profit_share": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeShare"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeShare"
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "phase": {
+      "type": "object",
+      "required": [
+        "kind",
+        "dd",
+        "dd_ref",
+        "contracts"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "eval",
+            "funded"
+          ]
+        },
+        "dd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/drawdown"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/drawdown"
+              }
+            }
+          ]
+        },
+        "dd_ref": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ddRef"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/ddRef"
+              }
+            }
+          ]
+        },
+        "dd_gross": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeBool"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeBool"
+              }
+            }
+          ]
+        },
+        "floor_cap": {
+          "description": "Level, relative to the starting balance, where a trailing floor stops; null means that it never stops. \"?\" is replaced by 100 in a funded phase and by null in an evaluation, and recorded as assumed.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeNum"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeNum"
+              }
+            }
+          ]
+        },
+        "breach": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/breach"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/breach"
+              }
+            }
+          ]
+        },
+        "dll": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "dll_action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/dllAction"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/dllAction"
+              }
+            }
+          ]
+        },
+        "target": true,
+        "min_days": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeCount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeCount"
+              }
+            }
+          ]
+        },
+        "max_days": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeCount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeCount"
+              }
+            }
+          ]
+        },
+        "consistency": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/evalConsistency"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/evalConsistency"
+              }
+            }
+          ]
+        },
+        "cons_base": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/consBase"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/consBase"
+              }
+            }
+          ]
+        },
+        "cons_action": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/consAction"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/consAction"
+              }
+            }
+          ]
+        },
+        "cons_ratio": {
+          "description": "Ratio of a rule marked \"special\". The engine does not use it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "win_days": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeCount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeCount"
+              }
+            }
+          ]
+        },
+        "win_day_min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "day_profit_cap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeAmount"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeAmount"
+              }
+            }
+          ]
+        },
+        "contracts": {
+          "$ref": "#/$defs/contracts"
+        },
+        "micro_ratio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybePositive"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybePositive"
+              }
+            }
+          ]
+        },
+        "payout": true
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "eval"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "target"
+        ],
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/target"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/target"
+                }
+              }
+            ]
+          },
+          "payout": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "payout"
+        ],
+        "properties": {
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/maybeAmount"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/maybeAmount"
+                }
+              }
+            ]
+          },
+          "payout": {
+            "$ref": "#/$defs/payout"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "option": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "set"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string"
+        },
+        "only_sizes": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          ]
+        },
+        "set": {
+          "type": "object",
+          "description": "Dotted paths into the template and their new values, e.g. {\"phases.0.dll\": 1000}. The expanded result is checked by the loader."
+        }
+      },
+      "additionalProperties": false
+    },
+    "planTemplate": {
+      "type": "object",
+      "required": [
+        "id",
+        "product",
+        "sizes",
+        "fees",
+        "phases"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "product": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sizes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        },
+        "fees": {
+          "$ref": "#/$defs/fees"
+        },
+        "phases": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/phase"
+          }
+        },
+        "options": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/option"
+              }
+            }
+          ]
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "verified": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "open_questions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

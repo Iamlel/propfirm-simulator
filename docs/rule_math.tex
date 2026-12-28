@@ -1,0 +1,391 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{tocloft}
+\setlength{\cftpartnumwidth}{2em}
+\setlength{\cftsecindent}{1.5em}
+\setlength{\cftsubsecindent}{3.5em}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{
+  pdftitle={Mathematical Specification of the Prop-Firm Rule Engine},
+}
+
+% Long names in typewriter font cannot be broken, so allow wider spaces instead.
+\emergencystretch=4em
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\newtheorem{remark}{Remark}
+
+\title{Mathematical Specification of the Prop-Firm Rule Engine (\texttt{propfirm-simulator})}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This document provides the exact mathematical definition of the prop-firm account state machine implemented by \texttt{propfirm-simulator}. Paths such as \texttt{core::state} and \texttt{mc::fast} name its modules. All monetary quantities are denominated in USD profit-and-loss relative to the phase's starting balance. Every dollar inequality $a \le b$ carries numerical tolerance $\epsilon = 10^{-9}$, i.e., $a \le b + \epsilon$.
+\end{abstract}
+
+\tableofcontents
+
+\part{The Account State Machine}
+
+\section{Phase State Space}
+Prop firm accounts progress through an ordered sequence of $L \ge 1$ phases, usually: $L - 1$ evaluation phases followed by a terminal funded phase $L$ when money can be withdrawn. Within any phase $\ell \in \{1, \dots, L\}$, the state of the account after $t$ trading days is a vector $S_t$ in \texttt{core::state::Account}. Whenever a new phase begins, the state resets to
+\begin{align}
+  S_0 &= \bigl(x_0, m_0, f_{\min,0}, b_0, b_{\mathrm{ever},0}, p_0, n_0, w_0, \mathrm{since}_0, k_0, W_0, W_{\mathrm{mo},0}, t_0\bigr) \notag \\
+      &= (0, 0, -\infty, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+\end{align}
+with the following symbols:
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Symbol & Field & Meaning \\
+\midrule
+$x$ & \texttt{x} & net balance \\
+$m$ & \texttt{m} & peak that the drawdown refers to \\
+$f_{\min}$ & \texttt{f\_min} & lower bound of the floor after payouts \\
+$b$ & \texttt{b} & best day of the payout window \\
+$b_{\mathrm{ever}}$ & \texttt{b\_ever} & best day of the phase, never reset by a payout \\
+$p$ & \texttt{p} & profit of the payout window \\
+$n$ & \texttt{n} & days with a trade in the payout window \\
+$w$ & \texttt{w} & winning days in the payout window \\
+$\mathrm{since}$ & \texttt{since} & trading days since the window opened \\
+$k$ & \texttt{k} & payouts taken \\
+$W$ & \texttt{wd} & withdrawals of the phase, before the split \\
+$W_{\mathrm{mo}}$ & \texttt{wd\_month} & withdrawals of the current month of 21 trading days \\
+$t$ & \texttt{t} & trading days of the phase \\
+\bottomrule
+\end{tabular}
+\end{center}
+A winning day is a day with a trade and a profit $d \ge d_{\mathrm{win}}$ for a minimum daily profit threshold $d_{\mathrm{win}} > 0$. With $d_{\mathrm{win}} = 0$, every day with a trade counts. $W_{\mathrm{mo}}$ returns to $0$ when a new month of 21 trading days starts, that is before the payout decision of days $22, 43, \dots$ of the phase.
+
+\section{Fees and Billing}
+Monthly fees are charged for $1 + \lfloor \frac{\max(t, 1) - 1}{21} \rfloor$ started months of 21 trading days. A coupon (\texttt{fee.coupon}) has one entry per evaluation bill, and its last entry $n$ repeats. Bill $i$ costs $L\,(1 - d_{\min(i, n)})$, rounded to cents, for a discount $d$ off the full price $L$, or simply the stated price if the entry is a price. It reduces no other fee and has no effect on the rules of the account.
+
+\section{Drawdown Floor Mechanics}
+A phase specifies drawdown distance $D \ge 0$, reference type $\mathrm{dd\_ref} \in \{\mathrm{static}, \mathrm{eod}, \mathrm{intraday}\}$, gross-profit trailing flag $g_{\mathrm{gross}} \in \{0, 1\}$ (\texttt{dd\_gross}), lock cap $C \in \mathbb{R} \cup \{+\infty\}$ (\texttt{floor\_cap}), and breach timing $\mathrm{breach} \in \{\mathrm{intraday}, \mathrm{eod}\}$ (\texttt{core::ddfloor::DdFloorRule}).
+
+At any state, the active drawdown floor is
+\begin{equation}
+  f(m, f_{\min}) = \max\Bigl(\min(m - D,\; C),\; f_{\min}\Bigr).
+\end{equation}
+Now for the live intraday equity $e$ (or end-of-day balance $x$):
+\begin{equation}
+  \tilde{e} = e + g_{\mathrm{gross}} W, \qquad \tilde{x} = x + g_{\mathrm{gross}} W.
+\end{equation}
+\begin{itemize}
+  \item \textbf{Intraday step update} (when $\mathrm{dd\_ref} = \mathrm{intraday}$): $m \leftarrow \max(m, \tilde{e})$ before testing intraday breach $e \le f(m, f_{\min})$.
+  \item \textbf{End-of-day peak update} (when $\mathrm{dd\_ref} \in \{\mathrm{eod}, \mathrm{intraday}\}$): $m \leftarrow \max(m, \tilde{x})$ after testing end-of-day breach $x \le f(m, f_{\min})$.
+\end{itemize}
+A static floor never moves its peak, so it stays at $\min(-D, C)$ until a payout raises $f_{\min}$. A daily profit cap removes profit at the end of the day only. The intraday peak has by then followed the uncapped equity.
+
+\begin{remark}[Unpublished rules and defaults]
+\label{rem:firms}
+Each phase sets its own values for these parameters. When a firm does not publish a rule, the loader fills in a fixed default and records it in \texttt{assumed} (an unknown lock level is taken as $C = 100$ in a funded phase, and as $C = +\infty$ in an evaluation phase). Because this can flip the sign of the expected value, compare readings with a rule override such as \texttt{phase2.floor\_cap=none}.
+\end{remark}
+
+\begin{proposition}[Exposure Bound Under Gross-Profit Trailing, Before the Lock]
+\label{prop:gross-cap}
+Consider a funded phase with $\mathrm{dd\_ref} = \mathrm{intraday}$, $\mathrm{breach} = \mathrm{intraday}$, $g_{\mathrm{gross}} = 1$, $C = 0$, $f_{\min} = -\infty$, no daily profit cap, and equity that moves continuously (no overshoot past the floor and no entry costs). Withdrawals never exceed the balance. At any time before breach, total cumulative net P\&L generated in the account is $G_t = x_t + W_t$, and the running peak is $m_t = \sup_{0 \le s \le t} G_s \ge 0$. Since $x_t \ge 0$ right after each withdrawal, $m_t \ge W_t$. At breach time $\tau$,
+\begin{equation}
+  x_\tau = f(m_\tau, -\infty) = \min(m_\tau - D, 0).
+\end{equation}
+If the floor has not locked ($m_\tau < D$), then
+\begin{equation}
+  W_\tau - x_\tau = D - (m_\tau - W_\tau) \le D,
+\end{equation}
+and because $W_\tau \ge 0$ and $-x_\tau > 0$, each of the two exposures is bounded on its own: $W_\tau < D$ and $-x_\tau \le D$. The same holds for $\mathrm{dd\_ref} = \mathrm{eod}$, where $m_t$ is the largest $G$ at a day end, because withdrawals happen at the day end after the peak update.
+\end{proposition}
+
+\begin{remark}[What the firm loses]
+The sum $W_\tau - x_\tau$ is not a loss by itself. Which part counts depends on how the firm runs the account:
+\begin{itemize}
+  \item \textbf{Simulated account:} the firm pays the withdrawals from its own money and a negative virtual balance costs nothing. It loses at most $W_\tau$ (less if the split is below $100\%$).
+  \item \textbf{Live account:} the firm receives the market result $G_\tau$ and pays out $W_\tau$. It loses $W_\tau - G_\tau = -x_\tau$.
+\end{itemize}
+Example with $D = 100$: gain $80$, withdraw $50$, fall to the floor at $-20$. The simulated account cost $50$ and the live account $20$. Nobody lost $W_\tau - x_\tau = 70$.
+\end{remark}
+
+\begin{remark}[Why the conditions matter]
+Without them the bound fails, or holds only on average:
+\begin{itemize}
+  \item \textbf{After the lock, payouts have no limit on single paths.} If $m_\tau \ge D$ then $x_\tau = 0$. Example with $D = 100$: gain $300$, withdraw $200$, fall to the floor at $0$. A simulated account has cost the firm $200$. A live account has cost nothing, because the market paid.
+  \item \textbf{On average, a bound remains for either flag.} With net trading profit $\mathbb{E}[G_\tau]$, the identity $W_\tau = G_\tau - x_\tau$ and $x_\tau \ge -D$ give $\mathbb{E}[W_\tau] \le D + \mathbb{E}[G_\tau]$, which is at most $D$ without an edge. This holds for $g_{\mathrm{gross}} = 0$ as well.
+  \item \textbf{Before the lock, the flag matters.} With $g_{\mathrm{gross}} = 0$ a withdrawal lowers $x$ below $m$, so later gains up to $m$ do not raise the floor. Example with $D = 100$: gain $90$ and withdraw $90$, twice. Then $W = 180$ although the floor is still at $-10$.
+  \item \textbf{A static floor gives no bound}, since $m$ stays at $0$ whatever is withdrawn.
+  \item \textbf{With $\mathrm{breach} = \mathrm{eod}$ or a daily profit cap} the account can end below the floor even on continuous paths: the test comes only at the close, or forfeited profit lowers the balance after the peak has raised the floor.
+\end{itemize}
+\end{remark}
+
+\section{Intraday Trade Mechanics}
+Upon entering a trade of $n_c > 0$ contracts (clamped by the phase scaling table and any optional \texttt{ScalingOverride} in \texttt{core::sizing}) with round-turn commission $c_{\mathrm{rt}}$ and per-side slippage $s_{\mathrm{slip}}$ ticks (tick value $v_{\mathrm{tick}}$), the entry cost is
+\begin{equation}
+  c_{\mathrm{entry}} = n_c \bigl(c_{\mathrm{rt}} + 2 s_{\mathrm{slip}} v_{\mathrm{tick}}\bigr).
+\end{equation}
+Balance updates immediately: $x \leftarrow x - c_{\mathrm{entry}}$. If $c_{\mathrm{entry}} > 0$, $\mathrm{breach} = \mathrm{intraday}$, and $x \le f(m, f_{\min})$, the account breaches \emph{immediately before step 1}. Requiring $c_{\mathrm{entry}} > 0$ preserves zero-cost boundary states where $x = f$ immediately after a withdrawal with $\mathrm{payout\_keep} = 0$.
+
+Otherwise, for each step $j = 1, \dots, N$ driven by any \texttt{mc::MarketModel} with open tick P\&L $z_j$ and live equity $e_j = x + n_c v_{\mathrm{tick}} z_j$, \texttt{TradeContext::step} executes checks in strict priority order:
+\begin{enumerate}
+  \item Intraday peak update: if $\mathrm{dd\_ref} = \mathrm{intraday}$, $m \leftarrow \max(m, e_j + g_{\mathrm{gross}} W)$.
+  \item Intraday floor breach: if $\mathrm{breach} = \mathrm{intraday}$ and $e_j \le f(m, f_{\min})$, liquidate at $e_j$ and fail phase.
+  \item Daily loss limit: if $\mathrm{DLL} > 0$ and $e_j - x_{\mathrm{day}} \le -\mathrm{DLL}$ (where $x_{\mathrm{day}}$ is the balance at the start of the day), liquidate at $e_j$ (soft: stop entries today; hard: fail phase).
+  \item Model exit (take-profit, stop-loss, flat-exit, or session close): liquidate at $e_j$.
+\end{enumerate}
+
+Here $e_j$ is the price at which the model says the position could be closed, and the models differ:
+\begin{itemize}
+  \item \texttt{session} and \texttt{bar\_replay} fill a stop at its level (\texttt{bar\_replay} at the nearest traded price if the whole bar lies beyond the stop). With \texttt{clamp\_tp} the target of \texttt{bar\_replay} fills at its level, too, even if the whole bar lies beyond it. That bar then has no other effect on the account. They replace $e_j$ by the \emph{fill} before check 1. If one step jumps past the stop and the floor together, a stop above the floor fills first and the account survives.
+  \item \texttt{stochastic} does the same for its resting target (\texttt{clamp\_tp}) only. Its stop (\texttt{sl\_dollars}) and every exit of \texttt{bracket} settle at the simulated price, so checks 1--3 see the overshoot and take precedence over the stop.
+\end{itemize}
+A real stop order can fill beyond its level, so the first treatment is the kinder one for the trader. Eq.~\eqref{eq:martingale} measures how much it is worth.
+
+A trade ends the first time one of these checks fires, and the account is settled once at that price. A stop of \texttt{session} and a jump of \texttt{stochastic} through its resting target fill away from the simulated price. These two models report the difference $a_{\mathrm{fill}} = \text{fill} - \text{simulated price}$, see Eq.~\eqref{eq:martingale}. For \texttt{bar\_replay} $a_{\mathrm{fill}} = 0$: a bar states only the extremes of the price, so there is no simulated price to compare a fill with. Recorded prices are no fair game either.
+
+\section{Evaluation Rules}
+An evaluation phase passes at the end of a day when all of the following hold (\texttt{core::evalgate}): profit target $x \ge G$, minimum trading days $n \ge n_{\min}$, minimum winning days $w \ge w_{\min}$, and the consistency rule, if there is one. For a consistency share $c > 0$ the plan states what a large best day $b$ does (\texttt{cons\_action}):
+\begin{itemize}
+  \item \texttt{extend}: trading continues and the target becomes $G_{\mathrm{eff}} = \max(G, \frac{b}{c})$. Given $x \ge G$ this is the condition $b \le c\,x$.
+  \item \texttt{fail}: the phase ends on the first day that earns more than $c\,G$.
+\end{itemize}
+Firms describe \texttt{extend} in two ways, as a share of the total profit (\texttt{cons\_base = total}) or as a share of the target that raises the target when a day exceeds it (\texttt{cons\_base = target}). Both are the same rule: if $b \le c\,G$ then $b \le c\,x$ holds for every $x \ge G$, and otherwise $x \ge \frac{b}{c}$ says the same as $b \le c\,x$. A share of the target must not be read as $b \le c\,G$ under \texttt{extend}. Since $b$ never decreases, a single large day would then make passing impossible.
+
+A deadline of $\texttt{max\_days} > 0$ calendar days allows
+\begin{equation}
+  T_{\max} = \max\bigl(\lfloor 5 \cdot \frac{\texttt{max\_days}}{7} \rfloor,\; 1\bigr)
+\end{equation}
+trading days. The value $0$ means no deadline. It must never be confused with a deadline that rounds down to zero trading days.
+
+\section{Payouts}
+
+\subsection{Eligibility and Consistency}
+In a funded phase at end-of-day after $k$ prior payouts, let $K_{\max}$ be the maximum number of payouts (if positive) and let $c_k, g_k, M_k$ denote the $k$-th payout consistency cap, minimum profit, and maximum withdrawal cap (\texttt{core::payout::PayoutRule}). For $\texttt{cycle\_days} > 0$ calendar days, the waiting time in trading days is $\mathrm{cyc} = \max(\lfloor 5 \cdot \frac{\texttt{cycle\_days}}{7} + \tfrac12 \rfloor, 1)$ (rounded to the nearest day, unlike $T_{\max}$, which is rounded down). Eligibility requires all of:
+\begin{align}
+  k &< K_{\max} \quad (\text{if } K_{\max} > 0), & n &\ge n_{\min}, & w &\ge w_{\min}, \\
+  p &\ge g_k, & \mathrm{since} &\ge \mathrm{cyc}, & x &\ge B \quad (\text{if buffer } B > 0),
+\end{align}
+and, whenever $c_k > 0$, strictly positive window profit $p > 0$ together with the firm's consistency scope (\texttt{payout.cons\_scope}):
+\begin{equation}
+  \begin{cases}
+    b \le c_k p, & \text{\texttt{cycle} (standard, resets after payout)}, \\
+    b_{\mathrm{ever}} \le c_k p, & \text{\texttt{perpetual}}, \\
+    b_{\mathrm{ever}} \le c_k (x + W) \;\text{and}\; x + W > 0, & \text{\texttt{gross}}.
+  \end{cases}
+\end{equation}
+
+\subsection{Withdrawable Amount}
+The withdrawable gross amount $a$ is determined by the following payout parameters:
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$\mathrm{base}$ & withdrawal base, either balance $x$ or window profit $p$ \\
+$\alpha \in [0, 1]$ & maximum fraction of $\mathrm{base}$ withdrawable in one payout \\
+$M_k$ & dollar cap for payout $k$ (if set) \\
+$B$ & buffer threshold; if non-withdrawable, balance must stay $\ge B$ \\
+$f_{\mathrm{after}}$ & floor level enforced after a payout (if set) \\
+$\mathrm{keep}$ & minimum cushion required above the floor after a payout \\
+$L_{\mathrm{cap}}$ & lifetime gross withdrawal cap for the phase (if positive) \\
+$M_{\mathrm{mo}}$ & monthly gross withdrawal cap per 21 trading days (if positive) \\
+$\gamma_{\mathrm{new}}$ & minimum share of a payout ($k \ge 1$) that must come from new profit $p$ \\
+$a_{\min}$ & minimum gross withdrawal size required to execute a payout \\
+\bottomrule
+\end{tabular}
+\end{center}
+Taking the minimum over all \emph{active} terms gives
+\begin{equation}
+  a = \min\Bigl(\alpha \cdot \mathrm{base},\; M_k,\; x - B,\; x - \max(f, f_{\mathrm{after}}) - \mathrm{keep},\; L_{\mathrm{cap}} - W,\; M_{\mathrm{mo}} - W_{\mathrm{mo}},\; \frac{p}{\gamma_{\mathrm{new}}}\Bigr).
+\end{equation}
+The first and fourth terms always apply; if $f_{\mathrm{after}}$ is not set, the fourth term uses $f$ and a payout leaves $f_{\min}$ unchanged. The remaining terms apply only when the plan sets them: $M_k$ if payout $k$ has a cap, $x - B$ only for a non-withdrawable buffer $B > 0$, $L_{\mathrm{cap}} - W$ and $M_{\mathrm{mo}} - W_{\mathrm{mo}}$ if positive, and $\frac{p}{\gamma_{\mathrm{new}}}$ if $\gamma_{\mathrm{new}} > 0$ and $k \ge 1$.
+
+\subsection{Execution and State Reset}
+The payout executes if $a \ge a_{\min}$ and $a > 0$ (and, under \texttt{payout\_policy = max}, $a \ge M_k$ whenever payout $k$ has a cap). Upon execution:
+\begin{equation}
+  x \leftarrow x - a, \quad W \leftarrow W + a, \quad W_{\mathrm{mo}} \leftarrow W_{\mathrm{mo}} + a, \quad k \leftarrow k + 1, \quad
+  f_{\min} \leftarrow \max(f_{\min}, f_{\mathrm{after}}),
+\end{equation}
+window counters $(b, p, n, w, \mathrm{since})$ reset to $0$, while $b_{\mathrm{ever}}$ is \textbf{preserved}. Under optional \texttt{TradeFreePayoutStrategy}, a payout becoming eligible on a day with entries is deferred to the next idle trading day (a day with no entries).
+
+\part{Market Models and Monte Carlo Engine}
+
+\section{Causal Stochastic Volatility (\texttt{mc})}
+In addition to the three models of the strategy files (\texttt{bracket}, \texttt{session}, \texttt{script}), \texttt{mc} exposes strategy-agnostic \texttt{Strategy} and \texttt{MarketModel} traits, an empirical OHLC \texttt{BarReplayModel}, and a stochastic-volatility / jump-diffusion \texttt{StochasticVolModel}. For daily AR(1) log-volatility with persistence $\phi \in (0, 1)$, log-vol-of-vol $\eta > 0$, and forecastable share $R^2 \in [0, 1]$, persistence is capped at $0.985$ (a half-life of about $46$ trading days) to prevent near-unit-root freezing:
+\begin{equation}
+  \phi_{\mathrm{eff}} = \min(0.985, \phi), \qquad
+  R^2_{\mathrm{eff}} = \min\bigl(R^2,\; \phi_{\mathrm{eff}}^2\bigr), \qquad
+  \rho = \min\!\left(1,\; \frac{\sqrt{R^2_{\mathrm{eff}}}}{\phi_{\mathrm{eff}}}\right),
+\end{equation}
+where $R^2_{\mathrm{eff}}$ is capped at $\phi_{\mathrm{eff}}^2$ (the maximum share of today's log-volatility variance predictable from yesterday's state) and $\rho$ is the signal weight chosen so that the forecast achieves squared correlation $R^2_{\mathrm{eff}}$ with today's realized log-volatility. On day $d$, let $Z^{\mathrm{obs}}_d, Z^{\mathrm{inn}}_d \stackrel{\mathrm{i.i.d.}}{\sim} \mathcal{N}(0, 1)$ be independent observation noise and volatility innovation. The strictly $\mathcal{F}_{d-1}$-measurable pre-open log-volatility forecast $g^{\mathrm{pred}}_d$, forecasted volatility multiplier $\hat{v}_d$, realized standardized log-volatility $g_d$, and realized volatility multiplier $v_d$ evolve as:
+\begin{align}
+  g^{\mathrm{pred}}_d &= \rho\, g_{d-1} + \sqrt{1 - \rho^2}\, Z^{\mathrm{obs}}_d, &
+  \hat{v}_d &= \exp\!\bigl(\eta \sqrt{R^2_{\mathrm{eff}}}\, g^{\mathrm{pred}}_d - \eta^2 R^2_{\mathrm{eff}}\bigr), \\
+  g_d &= \phi_{\mathrm{eff}}\, g_{d-1} + \sqrt{1 - \phi_{\mathrm{eff}}^2}\, Z^{\mathrm{inn}}_d, &
+  v_d &= \exp(\eta g_d - \eta^2), \qquad \mathbb{E}[v_d^2] = 1.
+\end{align}
+Because $g_d$ depends solely on $g_{d-1}, Z^{\mathrm{inn}}_d$, and $\phi_{\mathrm{eff}}$, the realized market volatility trajectory is the same whether or not volatility targeting is enabled. 
+
+For $\phi = 0$, days are independent with $g^{\mathrm{pred}}_d, Z_d \stackrel{\mathrm{i.i.d.}}{\sim} \mathcal{N}(0, 1)$ and
+\begin{equation}
+  g_d = \sqrt{R^2}\, g^{\mathrm{pred}}_d + \sqrt{1 - R^2}\, Z_d,
+\end{equation}
+so the realized volatility trajectory is likewise unaffected by volatility targeting. The two cases do not join at $\phi \to 0$ on purpose: for $\phi > 0$ the forecast may only use yesterday's volatility, so $R^2_{\mathrm{eff}} \le \phi_{\mathrm{eff}}^2 \to 0$, whereas $\phi = 0$ models an independent pre-open signal that explains the full share $R^2$ of the day's log-volatility.
+
+Targeting rescales the \emph{order} instead: the requested size is divided by $\hat{v}_d$ (\texttt{Symmetric}) or by $\max(\hat{v}_d, 1)$ (\texttt{CrashCap}) before the contract limits of the plan apply.
+
+Within a session of length $T$ with time step $\Delta t$, drift $\mu$, volatility $\sigma$, and mean-reversion speed $\kappa \ge 0$, the displacement $y$ of the price from entry moves by mean $m$ and noise $\pm s$ per step, the exact mean and standard deviation of the diffusion over $\Delta t$:
+\begin{equation}
+  (m, s) =
+  \begin{cases}
+    \bigl(\mu\,\Delta t,\; \sigma\sqrt{\Delta t}\bigr), & \kappa = 0, \\[4pt]
+    \Bigl(\bigl(\tfrac{\mu}{\kappa} - y\bigr)\bigl(1 - e^{-\kappa \Delta t}\bigr),\; \sigma\sqrt{\tfrac{1 - e^{-2\kappa\Delta t}}{2\kappa}}\Bigr), & \kappa > 0 \text{ (mean reversion)}.
+  \end{cases}
+\end{equation}
+Without jumps, the variance of a whole day is therefore $\sigma^2 T$ for $\kappa = 0$ and $\sigma^2 \frac{(1 - e^{-2\kappa T})}{2\kappa}$ for $\kappa > 0$, for every choice of the step size, and zero when $\sigma = 0$. Jumps arrive at the exponential waiting times of a Poisson process and are applied one at a time, so a step can contain several. A resting-limit take-profit (\texttt{clamp\_tp}) at distance $h > 0$ from the current price changes the steps near it. Let $m$ now be positive towards the limit. For $s > 0$ and $h < \max(m, 0) + 4s$ the step has the normal increment $X \sim \mathcal{N}(m, s^2)$ instead of $m \pm s$. The limit fills if $X \ge h$, and otherwise with the probability $\exp\!\bigl(-\frac{2h(h - X)}{s^2}\bigr)$ that a path between these two prices touches it, which is Eq.~\eqref{eq:hit} for one step. For $\kappa = 0$, this is the exact law of the diffusion over $\Delta t$, with or without drift. The step always lasts $\Delta t$, so an order cannot fill after the end of the session. For $s = 0$, the limit fills if $m > h$. The limit fills at its level, and without jumps the expected profit is the drift up to the fill or the close, for any target. A jump through the limit still fills at the limit. The profit beyond it is lost to the trader and appears in $a_{\mathrm{fill}}$. A price within $\epsilon + 10^{-7}$ price moves of the target counts as having reached it, after a single move, a leap over many moves, and a jump alike.
+
+\section{Parallel Reproducibility}
+Parallel path execution in \texttt{mc::runner} uses \texttt{rayon} over independent per-path seeds derived via \texttt{SplitMix64} from $(\mathrm{seed}, i)$, grouping paths into fixed blocks of $1{,}000$ and merging block sufficient statistics and per-path net-outcome slices in strict block order. Consequently, all floating-point sums, standard errors, and quantiles are bit-for-bit identical across any thread count.
+
+\section{Portable First-Passage Reductions (\texttt{mc::fast})}
+To avoid long inner loops without approximation, hardware-specific intrinsics, or \texttt{unsafe} code, \texttt{mc} replaces inner random-walk loops with exact distributional reductions. Each one holds only under the conditions stated in its theorem. ``Exact'' means that the reduction has the same probability distribution as the loop it replaces, up to floating-point rounding. \texttt{tests/exact\_probabilities.rs} compares all \texttt{bracket} engines with an independent calculation that does not use these reductions, and \texttt{tests/market\_models.rs} compares \texttt{session} with numerical integration.
+
+The proofs use standard tools: optional stopping and the gambler's ruin problem \cite{feller}, the reflection principle \cite{karatzas}, Brownian bridge sampling \cite{glasserman}, and alias tables \cite{walker,vose}.
+
+\begin{theorem}[Exact $O(1)$ Intraday-Trailing Peak Inversion]
+\label{thm:peak-inv}
+Consider a discrete random walk $Z_0 = 0, Z_j = Z_{j-1} \pm 1$ with up-probability $u \in (0, 1)$, lower exit $-a < 0$, and upper exit $+c > 0$, in a regime where the stop/DLL barrier dominates the trailing drawdown floor on $[0, c - 1]$. Let $M^* = \max_{0 \le j \le \tau} Z_j$ be the peak attained prior to absorption $\tau = \inf\{j : Z_j \in \{-a, c\}\}$. For any integer $m \in \{0, 1, \dots, c\}$,
+\begin{equation}
+  \mathbb{P}(M^* \ge m) = P_{\mathrm{static}}(a, m, u) =
+  \begin{cases}
+    \dfrac{a}{a + m}, & u = \tfrac{1}{2}, \\[8pt]
+    \dfrac{1 - r^a}{1 - r^{a+m}}, & u \ne \tfrac{1}{2},
+  \end{cases}
+  \qquad r = \frac{1 - u}{u}.
+\end{equation}
+Sampling a single $U \sim \mathrm{Uniform}(0, 1)$ resolves the exact joint pair $(Z_\tau, M^*)$ in $O(1)$:
+\begin{itemize}
+  \item If $U < P_{\mathrm{static}}(a, c, u)$, the walk exits at $+c$ with $M^* = c$.
+  \item Otherwise, the walk exits at $-a$ with exact maximum excursion $M^* = \max\{m \in \{0, \dots, c-1\} : U < P_{\mathrm{static}}(a, m, u)\}$ (which for $u = \tfrac{1}{2}$ simplifies in closed form to $M^* = \lceil \frac{a}{U} - a \rceil - 1$, and for any $u \in (0, 1)$ and $c \le 64$ is inverted via precomputed thresholds without divisions or exponentiation).
+\end{itemize}
+When the trailing floor actively binds inside $[0, c - 1]$, the Strong Markov property yields the exact survival recursion $S(m+1) = S(m)\, P_{\mathrm{static}}(m - b(m), 1, u)$ over binding lower barriers $b(m)$, preserving exact absorption and peak distributions.
+\end{theorem}
+
+\begin{proof}
+\emph{Probability of a level.} For $m = 0$, both sides are $1$. Let $1 \le m \le c$. The walk cannot reach $+c$ without passing $m$, so $M^* \ge m$ holds exactly when it reaches $m$ before $-a$. Call this probability $p$. The walk leaves $(-a, m)$ after a finite time with probability one, and it is bounded until then, so optional stopping applies to every martingale that is a function of $Z_j$.
+For $u \ne \tfrac12$, $r^{Z_j}$ is a martingale because $u\,r + (1 - u)\,r^{-1} = 1$. Stopping gives $1 = p\,r^m + (1 - p)\,r^{-a}$, and therefore $p = \frac{1 - r^a}{1 - r^{a+m}}$. For $u = \tfrac12$, $Z_j$ is a martingale. Stopping gives $0 = p\,m - (1 - p)\,a$, and therefore $p = \frac{a}{a + m}$.
+
+\emph{One random number.} $P_{\mathrm{static}}(a, m, u)$ is $1$ at $m = 0$ and decreases in $m$. Let $M(U)$ be the largest $m \in \{0, \dots, c\}$ with $U < P_{\mathrm{static}}(a, m, u)$. Then $M(U) \ge m$ holds exactly when $U < P_{\mathrm{static}}(a, m, u)$, so $M(U)$ has the distribution of $M^*$. The peak also decides the exit: it is $+c$ if $M^* = c$, and $-a$ otherwise. For $u = \tfrac12$, the condition $U < \frac{a}{a + m}$ says $m < \frac{a}{U} - a$, and the largest integer below $\frac{a}{U} - a$ is $\lceil \frac{a}{U} - a \rceil - 1$.
+
+\emph{Moving floor.} The lower barrier depends only on the highest level so far. When the walk reaches level $m$ for the first time, the barrier is $b(m)$, and it stays there until level $m + 1$ is reached. By the strong Markov property the walk starts afresh at $m$, so it reaches $m + 1$ before $b(m)$ with probability $P_{\mathrm{static}}(m - b(m), 1, u)$. This is the recursion for $S(m) = \mathbb{P}(M^* \ge m)$. If the walk does not reach $m + 1$, its peak is $m$ and it ends at $b(m)$.
+\end{proof}
+
+{\raggedright\noindent\emph{Code:} \texttt{exact\_barrier.rs} (\texttt{trade\_exact}, \texttt{invert\_peak}) and \texttt{fast/bracket\_fast.rs} (\texttt{bracket\_trade\_exact}).\par}
+
+\begin{theorem}[Exact Walk-on-Spheres Leaps and Finite-Corridor Alias Tables]
+\label{thm:corridor}
+Take an interior pocket $(L, U)$ and $d$ days with $\mathrm{tpd}$ trades per day ($k = d \cdot \mathrm{tpd}$ trades) such that
+\begin{enumerate}
+  \item[(a)] no drawdown breach, evaluation target, trailing high-water update (unless the floor is static or locked, $m - D \ge C$), scaling tier change, daily stop or payout trigger can occur;
+  \item[(b)] no rule looks at the profit of a single day: no consistency share, no winning-day requirement and no daily profit cap, so that $b$, $b_{\mathrm{ever}}$, $w$ and forfeited profit need no update;
+  \item[(c)] no monthly withdrawal cap applies, so that skipping a month boundary does not miss the reset of $W_{\mathrm{mo}}$;
+  \item[(d)] the last day lies before the deadline, the give-up day or the horizon of the phase.
+\end{enumerate}
+Then:
+\begin{enumerate}
+  \item \textbf{Walk-on-Spheres leaps:} Each batch of $k \le 64$ i.i.d.\ trades advances the exact equity displacement in $O(1)$ via hardware bit-population count ($N_{\mathrm{win}} \sim \mathrm{Binomial}(k, \tfrac{1}{2})$ via \texttt{u64::count\_ones()}) or exact precomputed Binomial CDFs for asymmetric or biased brackets ($a \ne c$, $u \ne \tfrac{1}{2}$, $c_{\mathrm{entry}} \ge 0$), preserving every day counter $(t, n, \mathrm{since})$ and cumulative cost identically. The same mechanism accelerates fair lattice steps inside \texttt{StochasticVolModel} between jump times.
+  \item \textbf{Finite-corridor first-passage alias tables:} On rule-stationary corridors $[0, W]$ of width $W \le 64$ ($\mathrm{tpd} \le 8$, conditions in Remark~\ref{rem:corridor}), forward propagation of the exact 1-day banded Markov transition kernel for $t = 1, \dots, T_{\max}$ produces the exact joint distribution of $(\mathrm{Breach}, t)$, $(\mathrm{Upper}, t, \mathrm{overshoot})$, and residual interior mass $(\mathrm{Survive}, T_{\max}, j)$ (zero truncation bias). Compiled once per run into a Walker--Vose alias table, every excursion resolves in one $O(1)$ table lookup.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+\emph{Leaps.} By (a) and (d) no rule acts during the $k$ trades and the position size stays the same. By (b) and (c) no rule asks later how the profit was divided between the days. The state after the leap therefore depends on the trades only through the sum of their results, which is a function of the number of wins $N_{\mathrm{win}}$, and every day counter grows by $d$. The trades are independent and have the same win probability $q$, so $N_{\mathrm{win}} \sim \mathrm{Binomial}(k, q)$. For $q = \tfrac12$ this is the distribution of the number of ones among $k$ independent fair bits. For any other $q$, inverting the distribution function of $N_{\mathrm{win}}$ at one uniform random number gives it.
+
+\emph{Corridors.} The barriers do not move while the balance is inside, so every day has the same transition kernel $K$ from the state at the open to a breach, to an exit at the upper end with some overshoot, or to a state inside. Let $\pi_t(j)$ be the probability of being inside at state $j$ after $t$ days without having left before. Days are independent, so for every exit $e$
+\begin{equation}
+  \pi_t(j) = \sum_{i=1}^{W-1} \pi_{t-1}(i)\, K(i, j), \qquad
+  \mathbb{P}(\text{exit } e \text{ on day } t) = \sum_{i=1}^{W-1} \pi_{t-1}(i)\, K(i, e).
+\end{equation}
+The probability that is left after the last day is kept as the outcomes $(\mathrm{Survive}, T_{\max}, j)$, from which the simulation goes on at $j$ by the Markov property. The outcomes are finitely many, exclude each other and have total probability $1$, so the table holds the joint distribution of the exit and its day. An alias table for $n$ outcomes with probabilities $p_i$ has $n$ slots of weight $\frac{1}{n}$, each shared by at most two outcomes, such that the shares of outcome $i$ add up to $p_i$ \cite{walker,vose}. A uniform slot and a biased coin therefore return outcome $i$ with probability $p_i$.
+\end{proof}
+
+{\raggedright\noindent\emph{Code:} \texttt{fast/corridor.rs} (tables) and \texttt{fast/bracket\_fast.rs} (\texttt{try\_corridor\_jump}, \texttt{try\_multiday\_leap}).\par}
+
+\begin{remark}[Where the conditions of Theorem~\ref{thm:corridor} need care]
+\label{rem:corridor}
+Applying the theorem outside its conditions gives wrong probabilities without any visible error:
+\begin{itemize}
+  \item An unlocked intraday-trailing floor rises within a day, so later trades of that day already face a higher floor. A losing trade of several price steps can also raise the peak before it falls, which moves the floor off the lattice of trade results. The day-end corridor is then rule-stationary only for $\mathrm{tpd} = 1$ and single-step brackets ($a = c = 1$). An end-of-day floor stands still within the day, which allows any $\mathrm{tpd}$.
+  \item A leap has to stay below the evaluation target and the lowest payout level as well as below the trailing peak. Otherwise it passes over a day on which the phase would have ended or paid.
+  \item A corridor contains its own barriers, so (a) is replaced by conditions that keep them fixed: $\mathrm{breach} = \mathrm{intraday}$ (otherwise touching the floor within a day does not end the account), $g_{\mathrm{gross}} = 0$, a symmetric bracket without costs ($a = c$, $c_{\mathrm{entry}} = 0$), and $n_{\min} \le 1$.
+  \item A funded corridor also needs payout terms that do not depend on earlier payouts or on the time since the last one: no cycle length, payout count limit, lifetime cap or new-profit rule, no cap $M_k$ and no minimum profit $g_k$ for any $k$, the whole balance withdrawable ($\alpha = 1$, $\mathrm{base} = x$), and an $f_{\mathrm{after}}$ that does not lie above the fixed floor.
+  \item The lower barrier of a static corridor is $\min(-D, C)$, not $-D$.
+  \item The alias construction must keep the items left over when one of its two work lists runs empty. Dropping them moves their probability to another outcome.
+\end{itemize}
+\end{remark}
+
+\begin{theorem}[Exact Reflected Brownian Bridge Coupling for Discrete Gaussian Sessions]
+\label{thm:reflected-bridge}
+Measure prices in ticks. Let $X_k = \sum_{j=1}^k (\mu + \sigma Z_j)$, $Z_j \stackrel{\mathrm{i.i.d.}}{\sim} \mathcal{N}(0, 1)$, be the price move of a discrete $N$-step \texttt{session} trade opened at balance $x_0$ dollars. It is monitored against any combination of constant lower barriers (floor breach, soft/hard DLL, and/or stop-loss) with highest equity level $B = \max(B_{\mathrm{breach}}, B_{\mathrm{DLL}}, B_{\mathrm{stop}})$ dollars, which leaves an initial margin of $a = \frac{x_0 - B}{n_c v_{\mathrm{tick}}} > 0$ ticks. Embed $\{X_k\}_{k=0}^N$ in a continuous Brownian path $W_t = a + \mu t + \sigma B_t$ ($t \in [0, N]$) and draw the exact terminal value $b = W_N \sim \mathcal{N}(a + N\mu, N\sigma^2)$:
+\begin{enumerate}
+  \item If $b > 0$, the continuous bridge hits $0$ on $(0, N)$ with exact drift-invariant probability $p_{\mathrm{hit}} = \exp\!\bigl(-\frac{2ab}{N\sigma^2}\bigr)$. For $U \sim \mathrm{Uniform}(0, 1)$:
+  \begin{itemize}
+    \item If $U \ge p_{\mathrm{hit}}$ (verified without calling \texttt{exp} whenever $U(1 + \xi + \tfrac{1}{2}\xi^2 + \tfrac{1}{6}\xi^3) \ge 1$ for $\xi = \frac{2ab}{N\sigma^2}$), then $\inf_{t \in [0,N]} W_t > 0$, guaranteeing $W_k > 0$ for all $k = 1, \dots, N$ in a single Gaussian draw.
+    \item If $U < p_{\mathrm{hit}}$, D\'esir\'e Andr\'e's reflection bijection maps the conditioned bridge $(W_t \mid W_0 = a, W_N = b, \inf W \le 0)$ measure-preservingly onto an \emph{unconditioned} Brownian bridge $\widetilde{W}$ from $a$ to $-b$ reflected across $0$ after its first hitting time $\tau_0$. Stepping $\widetilde{W}_1, \dots, \widetilde{W}_{N-1}$ sequentially with exact per-interval crossing tests $\exp(-\frac{2\widetilde{W}_{k-1}\widetilde{W}_k}{\sigma^2})$ recovers the exact discrete crossing event and exact overshoot with zero rejection retries.
+  \end{itemize}
+  \item If $b \le 0$, the walk has crossed by step $N$. An unconditioned bridge from $a$ to $b$ is stepped up to its first value at or below $0$, which gives the exact first crossing step $k$ and the simulated price $e_k$. A floor breach or a daily loss limit settles at $e_k$. A clamped stop settles at $B_{\mathrm{stop}}$ and books $a_{\mathrm{fill}} = B_{\mathrm{stop}} - e_k$. The balance alone would not need the bridge when the stop is the highest barrier, but Eq.~\eqref{eq:martingale} does.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+\emph{Embedding.} The increments of $W$ over unit intervals are independent and $\mathcal{N}(\mu, \sigma^2)$, so $(W_k)_{k \le N}$ has the distribution of $(a + X_k)_{k \le N}$. No limit moves during the session. The first step at or below any limit is therefore the first step at or below the highest one, that is the first $k$ with $W_k \le 0$.
+
+\emph{Probability of a touch.} The density of the path distribution with drift $\mu$ relative to the one without drift depends on the path only through $W_N$ (Girsanov). Given $W_N = b$ the drift thus has no effect, and $W$ is a driftless Brownian bridge from $a$ to $b$. Let $b > 0$ and let $\tau_0$ be the first time at $0$. Reflecting the path at $0$ from $\tau_0$ on maps the driftless paths from $a$ to $b$ that touch $0$ one-to-one onto the driftless paths from $a$ to $-b$, which all touch $0$, and it preserves their measure \cite{karatzas}. Comparing the Gaussian densities of the two end points gives
+\begin{equation}
+  p_{\mathrm{hit}} = \exp\!\Bigl(-\frac{(a + b)^2 - (a - b)^2}{2 N \sigma^2}\Bigr) = \exp\!\Bigl(-\frac{2ab}{N\sigma^2}\Bigr).
+  \label{eq:hit}
+\end{equation}
+The test without \texttt{exp} is valid because $e^{\xi} \ge 1 + \xi + \tfrac12 \xi^2 + \tfrac16 \xi^3$ for $\xi \ge 0$. If $W$ does not touch $0$, no step lies at or below $0$ and the session ends at $b$.
+
+\emph{Path with a touch.} By the same map, $W$ given a touch has the distribution of $\widetilde{W}$ before $\tau_0$ and of $-\widetilde{W}$ from $\tau_0$ on, where $\widetilde{W}$ is the bridge from $a$ to $-b$ without any condition. The values $\widetilde{W}_1, \widetilde{W}_2, \dots$ are drawn in order from the Gaussian transitions of this bridge. Suppose that $\widetilde{W}$ has not touched $0$ up to step $k - 1$. If $\widetilde{W}_k \le 0$, it has touched $0$ by step $k$. If $\widetilde{W}_k > 0$, the path between the two steps is a bridge of length $1$ that depends on the rest only through its end points, and Eq.~\eqref{eq:hit} with $N = 1$ gives the probability $\exp(-\frac{2\widetilde{W}_{k-1} \widetilde{W}_k}{\sigma^2})$ of a touch in between. This decides at every step whether $\tau_0 \le k$. It determines $W_k$, and with it the first $k$ with $W_k \le 0$ and its price. If there is no such step, the path has touched $0$ only between two steps, and the session ends at $b$.
+
+\emph{End below the barrier.} For $b \le 0$ the last step lies at or below $0$, so a first such step exists. Drawing the bridge from $a$ to $b$ in order up to this step gives its number and its price.
+\end{proof}
+
+{\raggedright\noindent\emph{Code:} \texttt{fast/session\_fast.rs} (\texttt{session\_trade\_bridge}, \texttt{session\_bridge\_reflected}, \texttt{session\_bridge\_breach}).\par}
+
+\section{Closed-Form Validation Gates}
+The engine verifies 35 automated gates (\texttt{propfirm-simulator gates}). \texttt{tests/difftest\_rust.py} compares random scripts of daily results with another implementation of the same rules.
+
+\subsection{Closed-Form Pass Probabilities}
+For a discrete random walk with step $h$, up-probability $u$, ratio $r = \frac{1-u}{u}$, floor distance $a = \frac{D}{h}$ steps, target distance $c = \frac{G}{h}$ steps, and lock height $\ell = \frac{D+C}{h} \ge 0$ steps (the floor starts at $-D$ and locks at $C \ge -D$):
+\begin{align}
+  P_{\mathrm{static}}(a, c, u) &= \begin{cases} \dfrac{a}{a+c}, & u = \tfrac{1}{2}, \\[8pt] \dfrac{1 - r^a}{1 - r^{a+c}}, & u \ne \tfrac{1}{2}, \end{cases} \\
+  P_{\mathrm{trail}}(a, c, u) &= \bigl[P_{\mathrm{static}}(a, 1, u)\bigr]^c, \\
+  P_{\mathrm{lock}}(a, c, \ell, u) &= P_{\mathrm{trail}}(a, \ell, u) \cdot P_{\mathrm{static}}(a, c - \ell, u) \quad (c \ge \ell).
+\end{align}
+The first line is Theorem~\ref{thm:peak-inv}. Below a trailing floor every new high needs one step up before $a$ steps down, $c$ times in a row, and these attempts are independent by the strong Markov property. With a lock this holds for the first $\ell$ new highs. The floor then stands still $a$ steps below the walk, and $c - \ell$ steps are left to the target.
+
+\subsection{Martingale Fair-Game Identity}
+If the simulated price is a martingale (no drift), every funded rule combination satisfies the optional stopping identity
+\begin{equation}
+  \mathbb{E}\bigl[x_{\mathrm{end}} + W + K_{\mathrm{funded}} + F_{\mathrm{funded}} - A_{\mathrm{fill}}\bigr] = 0,
+  \label{eq:martingale}
+\end{equation}
+where $K_{\mathrm{funded}}$ is funded trading cost, $F_{\mathrm{funded}}$ is profit forfeited to \texttt{day\_profit\_cap}, and $A_{\mathrm{fill}}$ is the sum of $a_{\mathrm{fill}}$ over funded trades. The reason is that the balance of the phase starts at $0$ and changes only through price moves, fills away from the simulated price, costs, forfeited profit and withdrawals. The expression in brackets is therefore the sum of position times price change over all price steps. The position is fixed before each step and bounded, the horizon is finite, and each price change has mean zero given the past, so every term has mean zero. The term $A_{\mathrm{fill}}$ is zero for models that fill at the simulated price. It is not zero for a stop clamp: a single standard normal step with a stop at $-\tfrac12$ gains $\varphi(\tfrac12) - \tfrac12 \Phi(-\tfrac12) \approx 0.198$ on average (where $\varphi$ and $\Phi$ are the standard normal density and CDF), because the stop fills better than the price that triggered it. \texttt{Results} reports the identity without $A_{\mathrm{fill}}$ as \texttt{fair\_game\_check} and with it as \texttt{fair\_game\_adj}.
+
+\newpage
+\begin{thebibliography}{9}
+\small
+\setlength{\itemsep}{2pt}
+\bibitem{feller} W.~Feller. \emph{An Introduction to Probability Theory and Its Applications}, Vol.~1, 3rd ed. Wiley, 1968. Chapter XIV.
+\bibitem{karatzas} I.~Karatzas and S.~E.~Shreve. \emph{Brownian Motion and Stochastic Calculus}, 2nd ed. Springer, 1991. Chapter 2.
+\bibitem{glasserman} P.~Glasserman. \emph{Monte Carlo Methods in Financial Engineering}. Springer, 2004.
+\bibitem{walker} A.~J.~Walker. An efficient method for generating discrete random variables with general distributions. \emph{ACM Transactions on Mathematical Software}, 3(3):253--256, 1977.
+\bibitem{vose} M.~D.~Vose. A linear algorithm for generating random numbers with a given distribution. \emph{IEEE Transactions on Software Engineering}, 17(9):972--975, 1991.
+\end{thebibliography}
+
+\end{document}

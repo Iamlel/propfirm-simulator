@@ -1,0 +1,29 @@
+# Build output
+/target/
+
+# Local settings, such as PROPFIRM_FIRMS_DIR for the tests
+/.cargo/config.toml
+
+# LaTeX output
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.pdf
+*.synctex.gz
+*.toc
+
+# Python
+__pycache__/
+
+# Secrets
+.env
+.env.*
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
