@@ -47,7 +47,7 @@ One test: `cargo test --release --test firm_rules <name>`. The statistical tests
 2. Apply it in the function of that module that `account.rs` calls.
 3. Write it in `Plan::to_plan_text` (`plan.rs`). Read it from firm files in `catalog.rs`, and describe it in `schemas/firm.schema.json`.
 4. Add it to the fast engine, or let `FastPlan::try_from_plan` return `None` for plans that use it. The generic engine then takes over.
-5. Add it to `docs/file-formats.md`, `docs/firm-rules.md` and `docs/rule_math.tex`. Rebuild the PDF with `latexmk -pdf rule_math.tex` in `docs/`. Code comments cite its sections and theorems by number, so update them if a number changes.
+5. Add it to `docs/file-formats.md`, `docs/firm-rules.md` and the specification. The account rules are in `docs/part1_state_machine.tex`, the price models and the engine in `docs/part2_mc_engine.tex`. The paper includes part 1 as well, so put names of modules and keys in `\simref{…}` there, and other text about the simulator only in `\simonly{…}`. Rebuild the PDF with `latexmk -pdf rule_math.tex` in `docs/`. Code comments cite its sections and theorems by number, so update them if a number changes.
 6. Test it in `tests/firm_rules.rs` with an example that is worked out by hand. If it changes a probability, add it to the exact calculation in `tests/common/oracle.rs` as well.
 
 ## Add a price model or strategy

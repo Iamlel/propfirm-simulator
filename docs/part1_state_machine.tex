@@ -1,0 +1,177 @@
+\subsection{Phase State Space}
+Prop firm accounts progress through an ordered sequence of $L \ge 1$ phases, usually: $L - 1$ evaluation phases followed by a terminal funded phase $L$ when money can be withdrawn. Within any phase $\ell \in \{1, \dots, L\}$, the state of the account after $t$ trading days is a vector $S_t$\simref{core::state::Account}. Whenever a new phase begins, the state resets to
+\begin{align}
+  S_0 &= \bigl(x_0, m_0, f_{\min,0}, b_0, b_{\mathrm{ever},0}, p_0, n_0, w_0, \mathrm{since}_0, k_0, W_0, W_{\mathrm{mo},0}, t_0\bigr) \notag \\
+      &= (0, 0, -\infty, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+\end{align}
+with the following symbols:
+\begin{center}
+\begin{tabular}{@{}ll@{}l@{}}
+\toprule
+Symbol & Meaning \simonly{& \quad Field} \\
+\midrule
+$x$ & net balance \simonly{& \quad \texttt{x}} \\
+$m$ & peak that the drawdown refers to \simonly{& \quad \texttt{m}} \\
+$f_{\min}$ & lower bound of the floor after payouts \simonly{& \quad \texttt{f\_min}} \\
+$b$ & best day of the payout window \simonly{& \quad \texttt{b}} \\
+$b_{\mathrm{ever}}$ & best day of the phase, never reset by a payout \simonly{& \quad \texttt{b\_ever}} \\
+$p$ & profit of the payout window \simonly{& \quad \texttt{p}} \\
+$n$ & days with a trade in the payout window \simonly{& \quad \texttt{n}} \\
+$w$ & winning days in the payout window \simonly{& \quad \texttt{w}} \\
+$\mathrm{since}$ & trading days since the window opened \simonly{& \quad \texttt{since}} \\
+$k$ & payouts taken \simonly{& \quad \texttt{k}} \\
+$W$ & withdrawals of the phase, before the split \simonly{& \quad \texttt{wd}} \\
+$W_{\mathrm{mo}}$ & withdrawals of the current month of 21 trading days \simonly{& \quad \texttt{wd\_month}} \\
+$t$ & trading days of the phase \simonly{& \quad \texttt{t}} \\
+\bottomrule
+\end{tabular}
+\end{center}
+A winning day is a day with a trade and a profit $d \ge d_{\mathrm{win}}$ for a minimum daily profit threshold $d_{\mathrm{win}} > 0$. With $d_{\mathrm{win}} = 0$, every day with a trade counts. $W_{\mathrm{mo}}$ returns to $0$ when a new month of 21 trading days starts, that is before the payout decision of days $22, 43, \dots$ of the phase.
+
+\subsection{Fees and Billing}
+Monthly fees are charged for $1 + \lfloor \frac{\max(t, 1) - 1}{21} \rfloor$ started months of 21 trading days. A coupon\simref{fee.coupon} has one entry per evaluation bill, and its last entry $n$ repeats. Bill $i$ costs $L\,(1 - d_{\min(i, n)})$, rounded to cents, for a discount $d$ off the full price $L$, or simply the stated price if the entry is a price. It reduces no other fee and has no effect on the rules of the account.
+
+\subsection{Drawdown Floor Mechanics}
+A phase specifies drawdown distance $D \ge 0$, reference type $\mathrm{dd\_ref} \in \{\mathrm{static}, \mathrm{eod}, \mathrm{intraday}\}$, gross-profit trailing flag $g_{\mathrm{gross}} \in \{0, 1\}$\simref{dd\_gross}, lock cap $C \in \mathbb{R} \cup \{+\infty\}$\simref{floor\_cap}, and breach timing $\mathrm{breach} \in \{\mathrm{intraday}, \mathrm{eod}\}$\simref{core::ddfloor::DdFloorRule}.
+
+At any state, the active drawdown floor is
+\begin{equation}
+  f(m, f_{\min}) = \max\Bigl(\min(m - D,\; C),\; f_{\min}\Bigr).
+\end{equation}
+Now for the live intraday equity $e$ (or end-of-day balance $x$):
+\begin{equation}
+  \tilde{e} = e + g_{\mathrm{gross}} W, \qquad \tilde{x} = x + g_{\mathrm{gross}} W.
+\end{equation}
+\begin{itemize}
+  \item \textbf{Intraday step update} (when $\mathrm{dd\_ref} = \mathrm{intraday}$): $m \leftarrow \max(m, \tilde{e})$ before testing intraday breach $e \le f(m, f_{\min})$.
+  \item \textbf{End-of-day peak update} (when $\mathrm{dd\_ref} \in \{\mathrm{eod}, \mathrm{intraday}\}$): $m \leftarrow \max(m, \tilde{x})$ after testing end-of-day breach $x \le f(m, f_{\min})$.
+\end{itemize}
+A static floor never moves its peak, so it stays at $\min(-D, C)$ until a payout raises $f_{\min}$. A daily profit cap removes profit at the end of the day only. The intraday peak has by then followed the uncapped equity.
+
+\begin{remark}[Unpublished rules and defaults]
+\label{rem:firms}
+Each phase sets its own values for these parameters. When a firm does not publish a rule, the loader fills in a fixed default and records it\simonly{ in \texttt{assumed}} (an unknown lock level is taken as $C = 100$ in a funded phase, and as $C = +\infty$ in an evaluation phase). Because this can flip the sign of the expected value, compare both readings\simonly{ with a rule override such as \texttt{phase2.floor\_cap=none}}.
+\end{remark}
+
+\begin{proposition}[Exposure Bound Under Gross-Profit Trailing, Before the Lock]
+\label{prop:gross-cap}
+Consider a funded phase with $\mathrm{dd\_ref} = \mathrm{intraday}$, $\mathrm{breach} = \mathrm{intraday}$, $g_{\mathrm{gross}} = 1$, $C = 0$, $f_{\min} = -\infty$, no daily profit cap, and equity that moves continuously (no overshoot past the floor and no entry costs). Withdrawals never exceed the balance. At any time before breach, total cumulative net P\&L generated in the account is $G_t = x_t + W_t$, and the running peak is $m_t = \sup_{0 \le s \le t} G_s \ge 0$. Since $x_t \ge 0$ right after each withdrawal, $m_t \ge W_t$. At breach time $\tau$,
+\begin{equation}
+  x_\tau = f(m_\tau, -\infty) = \min(m_\tau - D, 0).
+\end{equation}
+If the floor has not locked ($m_\tau < D$), then
+\begin{equation}
+  W_\tau - x_\tau = D - (m_\tau - W_\tau) \le D,
+\end{equation}
+and because $W_\tau \ge 0$ and $-x_\tau > 0$, each of the two exposures is bounded on its own: $W_\tau < D$ and $-x_\tau \le D$. The same holds for $\mathrm{dd\_ref} = \mathrm{eod}$, where $m_t$ is the largest $G$ at a day end, because withdrawals happen at the day end after the peak update.
+\end{proposition}
+
+\begin{remark}[What the firm loses]
+The sum $W_\tau - x_\tau$ is not a loss by itself. Which part counts depends on how the firm runs the account:
+\begin{itemize}
+  \item \textbf{Simulated account:} the firm pays the withdrawals from its own money and a negative virtual balance costs nothing. It loses at most $W_\tau$ (less if the split is below $100\%$).
+  \item \textbf{Live account:} the firm receives the market result $G_\tau$ and pays out $W_\tau$. It loses $W_\tau - G_\tau = -x_\tau$.
+\end{itemize}
+Example with $D = 100$: gain $80$, withdraw $50$, fall to the floor at $-20$. The simulated account cost $50$ and the live account $20$. Nobody lost $W_\tau - x_\tau = 70$.
+\end{remark}
+
+\begin{remark}[Why the conditions matter]
+Without them the bound fails, or holds only on average:
+\begin{itemize}
+  \item \textbf{After the lock, payouts have no limit on single paths.} If $m_\tau \ge D$ then $x_\tau = 0$. Example with $D = 100$: gain $300$, withdraw $200$, fall to the floor at $0$. A simulated account has cost the firm $200$. A live account has cost nothing, because the market paid.
+  \item \textbf{On average, a bound remains for either flag.} With net trading profit $\mathbb{E}[G_\tau]$, the identity $W_\tau = G_\tau - x_\tau$ and $x_\tau \ge -D$ give $\mathbb{E}[W_\tau] \le D + \mathbb{E}[G_\tau]$, which is at most $D$ without an edge. This holds for $g_{\mathrm{gross}} = 0$ as well.
+  \item \textbf{Before the lock, the flag matters.} With $g_{\mathrm{gross}} = 0$ a withdrawal lowers $x$ below $m$, so later gains up to $m$ do not raise the floor. Example with $D = 100$: gain $90$ and withdraw $90$, twice. Then $W = 180$ although the floor is still at $-10$.
+  \item \textbf{A static floor gives no bound}, since $m$ stays at $0$ whatever is withdrawn.
+  \item \textbf{With $\mathrm{breach} = \mathrm{eod}$ or a daily profit cap} the account can end below the floor even on continuous paths: the test comes only at the close, or forfeited profit lowers the balance after the peak has raised the floor.
+\end{itemize}
+\end{remark}
+
+\subsection{Intraday Trade Mechanics}
+Upon entering a trade of $n_c > 0$ contracts (clamped by the phase scaling table and any optional scaling override\simref{ScalingOverride in core::sizing}) with round-turn commission $c_{\mathrm{rt}}$ and per-side slippage $s_{\mathrm{slip}}$ ticks (tick value $v_{\mathrm{tick}}$), the entry cost is
+\begin{equation}
+  c_{\mathrm{entry}} = n_c \bigl(c_{\mathrm{rt}} + 2 s_{\mathrm{slip}} v_{\mathrm{tick}}\bigr).
+\end{equation}
+Balance updates immediately: $x \leftarrow x - c_{\mathrm{entry}}$. If $c_{\mathrm{entry}} > 0$, $\mathrm{breach} = \mathrm{intraday}$, and $x \le f(m, f_{\min})$, the account breaches \emph{immediately before step 1}. Requiring $c_{\mathrm{entry}} > 0$ preserves zero-cost boundary states where $x = f$ immediately after a withdrawal with $\mathrm{payout\_keep} = 0$.
+
+Otherwise, for each step $j = 1, \dots, N$ driven by any price model\simref{mc::MarketModel} with open tick P\&L $z_j$ and live equity $e_j = x + n_c v_{\mathrm{tick}} z_j$, the checks\simref{TradeContext::step} run in strict priority order:
+\begin{enumerate}
+  \item Intraday peak update: if $\mathrm{dd\_ref} = \mathrm{intraday}$, $m \leftarrow \max(m, e_j + g_{\mathrm{gross}} W)$.
+  \item Intraday floor breach: if $\mathrm{breach} = \mathrm{intraday}$ and $e_j \le f(m, f_{\min})$, liquidate at $e_j$ and fail phase.
+  \item Daily loss limit: if $\mathrm{DLL} > 0$ and $e_j - x_{\mathrm{day}} \le -\mathrm{DLL}$ (where $x_{\mathrm{day}}$ is the balance at the start of the day), liquidate at $e_j$ (soft: stop entries today; hard: fail phase).
+  \item Model exit (take-profit, stop-loss, flat-exit, or session close): liquidate at $e_j$.
+\end{enumerate}
+
+Here $e_j$ is the price at which the model says the position could be closed\simonly{, and the models differ}.
+\simonly{%
+\begin{itemize}
+  \item \texttt{session} and \texttt{bar\_replay} fill a stop at its level (\texttt{bar\_replay} at the nearest traded price if the whole bar lies beyond the stop). With \texttt{clamp\_tp} the target of \texttt{bar\_replay} fills at its level, too, even if the whole bar lies beyond it. That bar then has no other effect on the account. They replace $e_j$ by the \emph{fill} before check 1. If one step jumps past the stop and the floor together, a stop above the floor fills first and the account survives.
+  \item \texttt{stochastic} does the same for its resting target (\texttt{clamp\_tp}) only. Its stop (\texttt{sl\_dollars}) and every exit of \texttt{bracket} settle at the simulated price, so checks 1--3 see the overshoot and take precedence over the stop.
+\end{itemize}
+A real stop order can fill beyond its level, so the first treatment is the kinder one for the trader. Eq.~\eqref{eq:martingale} measures how much it is worth.}
+
+A trade ends the first time one of these checks fires, and the account is settled once at that price.\simonly{ A stop of \texttt{session} and a jump of \texttt{stochastic} through its resting target fill away from the simulated price. These two models report the difference $a_{\mathrm{fill}} = \text{fill} - \text{simulated price}$, see Eq.~\eqref{eq:martingale}. For \texttt{bar\_replay} $a_{\mathrm{fill}} = 0$: a bar states only the extremes of the price, so there is no simulated price to compare a fill with. Recorded prices are no fair game either.}
+
+\subsection{Evaluation Rules}
+An evaluation phase passes at the end of a day when all of the following hold\simref{core::evalgate}: profit target $x \ge G$, minimum trading days $n \ge n_{\min}$, minimum winning days $w \ge w_{\min}$, and the consistency rule, if there is one. For a consistency share $c > 0$ the plan states what a large best day $b$ does\simref{cons\_action}:
+\begin{itemize}
+  \item \texttt{extend}: trading continues and the target becomes $G_{\mathrm{eff}} = \max(G, \frac{b}{c})$. Given $x \ge G$ this is the condition $b \le c\,x$.
+  \item \texttt{fail}: the phase ends on the first day that earns more than $c\,G$.
+\end{itemize}
+Firms describe \texttt{extend} in two ways, as a share of the total profit (\texttt{cons\_base = total}) or as a share of the target that raises the target when a day exceeds it (\texttt{cons\_base = target}). Both are the same rule: if $b \le c\,G$ then $b \le c\,x$ holds for every $x \ge G$, and otherwise $x \ge \frac{b}{c}$ says the same as $b \le c\,x$. A share of the target must not be read as $b \le c\,G$ under \texttt{extend}. Since $b$ never decreases, a single large day would then make passing impossible.
+
+A deadline of $\texttt{max\_days} > 0$ calendar days allows
+\begin{equation}
+  T_{\max} = \max\bigl(\lfloor 5 \cdot \frac{\texttt{max\_days}}{7} \rfloor,\; 1\bigr)
+\end{equation}
+trading days. The value $0$ means no deadline. It must never be confused with a deadline that rounds down to zero trading days.
+
+\subsection{Payouts}
+
+\subsubsection{Eligibility and Consistency}
+In a funded phase at end-of-day after $k$ prior payouts, let $K_{\max}$ be the maximum number of payouts (if positive) and let $c_k, g_k, M_k$ denote the $k$-th payout consistency cap, minimum profit, and maximum withdrawal cap\simref{core::payout::PayoutRule}. For $\texttt{cycle\_days} > 0$ calendar days, the waiting time in trading days is $\mathrm{cyc} = \max(\lfloor 5 \cdot \frac{\texttt{cycle\_days}}{7} + \tfrac12 \rfloor, 1)$ (rounded to the nearest day, unlike $T_{\max}$, which is rounded down). Eligibility requires all of:
+\begin{align}
+  k &< K_{\max} \quad (\text{if } K_{\max} > 0), & n &\ge n_{\min}, & w &\ge w_{\min}, \\
+  p &\ge g_k, & \mathrm{since} &\ge \mathrm{cyc}, & x &\ge B \quad (\text{if buffer } B > 0),
+\end{align}
+and, whenever $c_k > 0$, strictly positive window profit $p > 0$ together with the firm's consistency scope\simref{payout.cons\_scope}:
+\begin{equation}
+  \begin{cases}
+    b \le c_k p, & \text{\texttt{cycle} (standard, resets after payout)}, \\
+    b_{\mathrm{ever}} \le c_k p, & \text{\texttt{perpetual}}, \\
+    b_{\mathrm{ever}} \le c_k (x + W) \;\text{and}\; x + W > 0, & \text{\texttt{gross}}.
+  \end{cases}
+\end{equation}
+
+\subsubsection{Withdrawable Amount}
+The withdrawable gross amount $a$ is determined by the following payout parameters:
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Symbol & Meaning \\
+\midrule
+$\mathrm{base}$ & withdrawal base, either balance $x$ or window profit $p$ \\
+$\wdshare \in [0, 1]$ & maximum fraction of $\mathrm{base}$ withdrawable in one payout \\
+$M_k$ & dollar cap for payout $k$ (if set) \\
+$B$ & buffer threshold; if non-withdrawable, balance must stay $\ge B$ \\
+$f_{\mathrm{after}}$ & floor level enforced after a payout (if set) \\
+$\mathrm{keep}$ & minimum cushion required above the floor after a payout \\
+$L_{\mathrm{cap}}$ & lifetime gross withdrawal cap for the phase (if positive) \\
+$M_{\mathrm{mo}}$ & monthly gross withdrawal cap per 21 trading days (if positive) \\
+$\gamma_{\mathrm{new}}$ & minimum share of a payout ($k \ge 1$) that must come from new profit $p$ \\
+$a_{\min}$ & minimum gross withdrawal size required to execute a payout \\
+\bottomrule
+\end{tabular}
+\end{center}
+Taking the minimum over all \emph{active} terms gives
+\begin{equation}
+  a = \min\Bigl(\wdshare \cdot \mathrm{base},\; M_k,\; x - B,\; x - \max(f, f_{\mathrm{after}}) - \mathrm{keep},\; L_{\mathrm{cap}} - W,\; M_{\mathrm{mo}} - W_{\mathrm{mo}},\; \frac{p}{\gamma_{\mathrm{new}}}\Bigr).
+\end{equation}
+The first and fourth terms always apply; if $f_{\mathrm{after}}$ is not set, the fourth term uses $f$ and a payout leaves $f_{\min}$ unchanged. The remaining terms apply only when the plan sets them: $M_k$ if payout $k$ has a cap, $x - B$ only for a non-withdrawable buffer $B > 0$, $L_{\mathrm{cap}} - W$ and $M_{\mathrm{mo}} - W_{\mathrm{mo}}$ if positive, and $\frac{p}{\gamma_{\mathrm{new}}}$ if $\gamma_{\mathrm{new}} > 0$ and $k \ge 1$.
+
+\subsubsection{Execution and State Reset}
+The payout executes if $a \ge a_{\min}$ and $a > 0$ (and, under \texttt{payout\_policy = max}, $a \ge M_k$ whenever payout $k$ has a cap). Upon execution:
+\begin{equation}
+  x \leftarrow x - a, \quad W \leftarrow W + a, \quad W_{\mathrm{mo}} \leftarrow W_{\mathrm{mo}} + a, \quad k \leftarrow k + 1, \quad
+  f_{\min} \leftarrow \max(f_{\min}, f_{\mathrm{after}}),
+\end{equation}
+window counters $(b, p, n, w, \mathrm{since})$ reset to $0$, while $b_{\mathrm{ever}}$ is \textbf{preserved}. Under the optional trade-free payout policy\simref{TradeFreePayoutStrategy}, a payout becoming eligible on a day with entries is deferred to the next idle trading day (a day with no entries).
