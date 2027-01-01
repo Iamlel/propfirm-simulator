@@ -5,7 +5,7 @@ members = [".", "crates/propfirm-simulator-core", "crates/propfirm-simulator-mc"
 default-members = [".", "crates/propfirm-simulator-core", "crates/propfirm-simulator-mc"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 authors = ["lel"]
@@ -16,8 +16,8 @@ keywords = ["prop-firm", "trading", "futures", "monte-carlo", "simulation"]
 categories = ["finance", "simulation"]
 
 [workspace.dependencies]
-propfirm-simulator-core = { path = "crates/propfirm-simulator-core", version = "0.1.0" }
-propfirm-simulator-mc = { path = "crates/propfirm-simulator-mc", version = "0.1.0" }
+propfirm-simulator-core = { path = "crates/propfirm-simulator-core", version = "0.2.0" }
+propfirm-simulator-mc = { path = "crates/propfirm-simulator-mc", version = "0.2.0" }
 rayon = "1.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
