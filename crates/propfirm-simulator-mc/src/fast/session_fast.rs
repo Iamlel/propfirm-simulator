@@ -526,7 +526,7 @@ fn run_session_path(
     pseed: u64,
 ) -> PathRecord {
     let mut rng = Rng::from_seed(pseed);
-    let mut a = FastAccount::default();
+    let mut a = FastAccount::new(pseed);
     let mut rec = PathRecord::default();
     let mut act_fee = 0.0;
     let mut reason = EndReason::Horizon;
@@ -576,6 +576,9 @@ fn run_session_path(
             rec.cost_funded = a.cost;
             rec.forfeit_funded = a.forfeit;
             rec.fill_adj_funded = a.fill_adj;
+        }
+        if ph.is_personal {
+            rec.net = a.x;
         }
 
         match outcome {

@@ -159,6 +159,44 @@ fn invalid_calls_exit_with_code_two_and_a_reason() {
         (vec!["run", &plan, &coin, "phase9.dd=1"], "2 phases"),
         (vec!["run", &plan, &coin, "coupon=0.9"], "such as 90%"),
         (vec!["run", &plan, &coin, "coupon=x"], "invalid value 'x'"),
+        (
+            vec!["run", &plan, &coin, "honor_prob=1.5"],
+            "invalid value '1.5'",
+        ),
+        (
+            vec!["run", &plan, &coin, "denial_bans=no"],
+            "invalid value 'no'",
+        ),
+        (vec!["run", &plan, &coin, "accounts=0"], "bad accounts '0'"),
+        (vec!["sweep-honor", &plan], "needs a plan and a strategy"),
+        (
+            vec!["sweep-honor", &plan, &coin, "honor_prob=0.8,,1"],
+            "bad honor_prob ''",
+        ),
+        (
+            vec!["sweep-honor", &plan, &coin, "honor_prob=80"],
+            "bad honor_prob '80'",
+        ),
+        (
+            vec!["sweep-honor", &plan, &coin, "phase2.payout.honor_prob=0.5"],
+            "write honor_prob=",
+        ),
+        // Every value is checked, not only the last one.
+        (
+            vec![
+                "sweep-honor",
+                &plan,
+                &coin,
+                "honor_prob=bad",
+                "honor_prob=0.5,1",
+            ],
+            "bad honor_prob 'bad'",
+        ),
+        (
+            vec!["sweep-honor", &plan, &coin, "payout.honor_prob=0.5"],
+            "sweep-honor replaces payout.honor_prob, write honor_prob=",
+        ),
+        (vec!["sweep-honor", &plan, &coin, "trace=1"], "has no trace"),
         (vec!["inspect-rules"], "needs a plan"),
         (
             vec!["inspect-rules", &plan, "--jsn"],
@@ -184,6 +222,7 @@ fn help_and_version_go_to_stdout() {
         assert_eq!((help.code, help.err.as_str()), (0, ""), "{args:?}");
         for command in [
             "run <plan>",
+            "sweep-honor",
             "list-plans",
             "inspect-rules",
             "validate-plan",
@@ -293,6 +332,112 @@ fn plan_rules_can_be_replaced_for_one_run() {
         "{}",
         shown.out
     );
+}
+
+/// `sweep-honor` gives the same figures as one `run` for each probability.
+#[test]
+fn a_sweep_equals_single_runs() {
+    let tmp = Temp::new("sweep");
+    let csv = tmp.file("out.csv", "");
+    for mode in ["denial_bans=0", "denial_bans=1"] {
+        let common = [&plan(), &coin(), "paths=20000", mode];
+        let sweep = |more: &[&str]| cli(&[&["sweep-honor"], &common[..], more].concat());
+        let json = sweep(&["honor_prob=0.5,1", "--json"]);
+        assert_eq!((json.code, json.err.as_str()), (0, ""));
+        let points: Vec<serde_json::Value> = serde_json::from_str(&json.out).unwrap();
+        assert_eq!(points.len(), 2);
+        for (point, h) in points.iter().zip(["0.5", "1"]) {
+            let rule = format!("honor_prob={h}");
+            let run = cli(&[&["run"], &common[..], &[&rule, "--json"]].concat());
+            let single: serde_json::Value = serde_json::from_str(&run.out).unwrap();
+            for (key, value) in single.as_object().unwrap() {
+                assert_eq!(&point[key], value, "{rule} {mode}: {key}");
+            }
+            assert_eq!(
+                point["honor_prob"].as_f64().unwrap(),
+                h.parse::<f64>().unwrap()
+            );
+        }
+        assert!(points[0]["ev"].as_f64() < points[1]["ev"].as_f64());
+        // Without a list there are four probabilities.
+        let table = sweep(&[&format!("csv={csv}")]);
+        assert_eq!(table.code, 0, "{}", table.err);
+        let first: Vec<&str> = (table.out.lines())
+            .skip_while(|l| !l.trim_start().starts_with("honor_prob"))
+            .skip(1)
+            .map(|l| l.split_whitespace().next().unwrap())
+            .collect();
+        assert_eq!(first, ["0.8", "0.85", "0.9", "1"], "{}", table.out);
+    }
+    let text = std::fs::read_to_string(&csv).unwrap();
+    assert_eq!(text.lines().count(), 9);
+    assert!(text.contains("\nexample.combine.50k honor_prob=0.85,"));
+    // The short form finds the funded phase, whatever its number.
+    let shown = cli(&["inspect-rules", &plan(), "honor_prob=0.9", "--json"]);
+    let shown: serde_json::Value = serde_json::from_str(&shown.out).unwrap();
+    assert_eq!(shown["phases"][1]["pay"]["honor_prob"], 0.9);
+    // A ban is shown even if the firm always pays.
+    let shown = cli(&["inspect-rules", &plan(), "denial_bans=1"]);
+    assert!(shown.out.contains("honor_prob=1 denial_bans=true"));
+    let shown = cli(&["inspect-rules", &plan()]);
+    assert!(!shown.out.contains("honor_prob"));
+}
+
+/// A script runs one path where nothing is random. The header of a sweep still has the number of
+/// paths behind the other rows, whatever their order.
+#[test]
+fn a_sweep_of_a_script_shows_the_number_of_paths() {
+    let tmp = Temp::new("sweep-script");
+    let script = tmp.file(
+        "s.strategy",
+        "name = s\nmodel = script\ntick_value = 1\nscript = 3000,1500,1500,1500,1500,1500\n",
+    );
+    let sweep = |probs: &str| cli(&["sweep-honor", &plan(), &script, "paths=500", probs]).out;
+    for probs in ["honor_prob=1,0.5", "honor_prob=0.5,1"] {
+        let out = sweep(probs);
+        assert!(out.contains("  paths 500  "), "{out}");
+    }
+    assert!(sweep("honor_prob=0,1").contains("  paths 1  "));
+    // There are other paths than the traced one only if more than one runs.
+    for (paths, others) in [("paths=1", false), ("paths=2", true)] {
+        let run = cli(&["run", &plan(), &script, "honor_prob=0.5", "trace=1", paths]);
+        assert_eq!(run.err.contains("the others differ"), others, "{}", run.err);
+    }
+}
+
+/// `personal` works wherever a plan does, with the same strategy, options and output.
+#[test]
+fn a_personal_account_is_a_plan_like_any_other() {
+    let run = |plan: &str| {
+        let out = cli(&["run", plan, &coin(), "paths=20000", "max_days=21", "--json"]);
+        assert_eq!((out.code, out.err.as_str()), (0, ""));
+        serde_json::from_str::<serde_json::Value>(&out.out).unwrap()
+    };
+    let (own, firm) = (run("personal"), run(&plan()));
+    let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&own), keys(&firm));
+    assert_eq!(
+        (&own["plan"], &own["days_per_purchase"]),
+        (&"personal".into(), &21.0.into())
+    );
+    // A coin flip only pays the costs of 2.58 + 2 * 5 per trade. The day ends after 4 trades, or once
+    // it is $750 up, which is after WIN or LOSS, WIN, WIN: 1 + 1/2 + 1/2 + 3/8 trades on average.
+    let per_day = own["ev_per_day"].as_f64().unwrap();
+    let se = own["ev_per_day_se"].as_f64().unwrap();
+    assert!((per_day + 2.375 * 12.58).abs() < 5.0 * se, "{per_day}");
+    let shown = cli(&["inspect-rules", "personal"]);
+    assert!(shown.out.contains("kind=personal") && shown.out.contains("breach=never"));
+    for args in [
+        vec!["run", "personal", "honor_prob=0.9"],
+        vec!["sweep-honor", "personal"],
+    ] {
+        let mut args = args;
+        let coin = coin();
+        args.insert(2, &coin);
+        let out = cli(&args);
+        assert_eq!(out.code, 2, "{args:?}");
+        assert!(out.err.contains("a personal account"), "{}", out.err);
+    }
 }
 
 /// The example plan costs $49 per month. Passing takes at least 30 days here, so there are renewals.

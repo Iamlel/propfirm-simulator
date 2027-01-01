@@ -557,7 +557,7 @@ impl MarketModel for StochasticVolModel {
         // A price this close to the target has reached it.
         let hit_tol = TOL + 1.0e-7 * step_usd;
 
-        let funded = ctx.phase.is_funded();
+        let funded = !ctx.phase.is_eval();
         let mut coins = CoinBuffer::default();
         let mut drift_usd = 0.0;
         let mut y = 0.0;

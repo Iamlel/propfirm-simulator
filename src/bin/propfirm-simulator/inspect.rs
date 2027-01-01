@@ -143,6 +143,11 @@ fn describe(plan: &Plan) -> String {
                 ph.gate.win_days,
                 ph.gate.win_day_min
             );
+        } else if ph.is_personal() {
+            let _ = writeln!(
+                text,
+                "    payout: none, the final balance belongs to the trader"
+            );
         } else {
             let _ = writeln!(
                 text,
@@ -197,6 +202,12 @@ fn describe_optional_payout_rules(text: &mut String, pay: &PayoutRule) {
         if value > 0.0 {
             rules.push(format!("{name}={value}"));
         }
+    }
+    if pay.honor_prob < 1.0 || pay.denial_bans {
+        rules.push(format!(
+            "honor_prob={} denial_bans={}",
+            pay.honor_prob, pay.denial_bans
+        ));
     }
     if !rules.is_empty() {
         let _ = writeln!(text, "            {}", rules.join(" "));

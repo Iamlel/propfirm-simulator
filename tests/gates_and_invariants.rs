@@ -183,6 +183,7 @@ fn thread_count_bit_identical() {
             seed: 99,
             max_days: 300,
             threads: 1,
+            ..Default::default()
         },
     );
     let out_4 = simulate(
@@ -193,6 +194,7 @@ fn thread_count_bit_identical() {
             seed: 99,
             max_days: 300,
             threads: 4,
+            ..Default::default()
         },
     );
 
@@ -250,6 +252,7 @@ fn zero_edge_martingale_with_ar1_vol_jumps_and_clamp_tp() {
             seed: 7,
             max_days: 200,
             threads: 0,
+            ..Default::default()
         },
     );
 
@@ -402,6 +405,7 @@ fn session_model_informed_beats_coinflip_and_fair_game_holds() {
         seed: 11,
         max_days: 500,
         threads: 0,
+        ..Default::default()
     };
     let r_inf = simulate(&plan, &make(0.65, 100.0, 3.5, 1.0), opts);
     let r_coin = simulate(&plan, &make(0.5, 0.0, 3.5, 1.0), opts);
@@ -430,6 +434,7 @@ fn fast_engine_exact_barrier_and_stepwise_statistical_equivalence() {
         seed: 21,
         max_days: 300,
         threads: 0,
+        ..Default::default()
     };
 
     let k_out = simulate(&eod_plan, &strat, opts);
@@ -566,6 +571,7 @@ fn fast_engine_exact_barrier_and_stepwise_statistical_equivalence() {
         seed: 77,
         max_days: 150,
         threads: 0,
+        ..Default::default()
     };
     let ck = simulate(&corr_plan, &corr_strat, corr_opts);
     let cr = simulate_generic(&corr_plan, &corr_strat, corr_opts);
@@ -653,6 +659,7 @@ fn fast_engine_exact_barrier_and_stepwise_statistical_equivalence() {
             seed: 55,
             max_days: 200,
             threads: 1,
+            ..Default::default()
         },
     );
     let s4 = simulate(
@@ -663,6 +670,7 @@ fn fast_engine_exact_barrier_and_stepwise_statistical_equivalence() {
             seed: 55,
             max_days: 200,
             threads: 4,
+            ..Default::default()
         },
     );
     assert_eq!(s1.results.to_csv_line(), s4.results.to_csv_line());

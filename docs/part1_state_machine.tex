@@ -32,7 +32,7 @@ A winning day is a day with a trade and a profit $d \ge d_{\mathrm{win}}$ for a 
 Monthly fees are charged for $1 + \lfloor \frac{\max(t, 1) - 1}{21} \rfloor$ started months of 21 trading days. A coupon\simref{fee.coupon} has one entry per evaluation bill, and its last entry $n$ repeats. Bill $i$ costs $L\,(1 - d_{\min(i, n)})$, rounded to cents, for a discount $d$ off the full price $L$, or simply the stated price if the entry is a price. It reduces no other fee and has no effect on the rules of the account.
 
 \subsection{Drawdown Floor Mechanics}
-A phase specifies drawdown distance $D \ge 0$, reference type $\mathrm{dd\_ref} \in \{\mathrm{static}, \mathrm{eod}, \mathrm{intraday}\}$, gross-profit trailing flag $g_{\mathrm{gross}} \in \{0, 1\}$\simref{dd\_gross}, lock cap $C \in \mathbb{R} \cup \{+\infty\}$\simref{floor\_cap}, and breach timing $\mathrm{breach} \in \{\mathrm{intraday}, \mathrm{eod}\}$\simref{core::ddfloor::DdFloorRule}.
+A phase specifies drawdown distance $D \ge 0$, reference type $\mathrm{dd\_ref} \in \{\mathrm{static}, \mathrm{eod}, \mathrm{intraday}\}$, gross-profit trailing flag $g_{\mathrm{gross}} \in \{0, 1\}$\simref{dd\_gross}, lock cap $C \in \mathbb{R} \cup \{+\infty\}$\simref{floor\_cap}, and breach timing $\mathrm{breach} \in \{\mathrm{intraday}, \mathrm{eod}\}$\simref{core::ddfloor::DdFloorRule}. Only a personal account\simonly{ (Section~\ref{sec:personal})} can have no floor\simref{breach = never}, which means $f = -\infty$ instead of the formula below.
 
 At any state, the active drawdown floor is
 \begin{equation}
@@ -175,3 +175,25 @@ The payout executes if $a \ge a_{\min}$ and $a > 0$ (and, under \texttt{payout\_
   f_{\min} \leftarrow \max(f_{\min}, f_{\mathrm{after}}),
 \end{equation}
 window counters $(b, p, n, w, \mathrm{since})$ reset to $0$, while $b_{\mathrm{ever}}$ is \textbf{preserved}. Under the optional trade-free payout policy\simref{TradeFreePayoutStrategy}, a payout becoming eligible on a day with entries is deferred to the next idle trading day (a day with no entries).
+
+\subsubsection{Denied Payouts}
+\label{sec:denied}
+A firm may still refuse a payout although all conditions above hold. Whenever a payout would execute, the firm honors it with probability $h \in [0, 1]$\simref{payout.honor\_prob}, independently of the prices and of all other requests. The default is $h = 1$. An honored payout executes as above. A denied one pays nothing and ends the account, so the balance $x$ is lost to the trader. The plan states what follows\simref{payout.denial\_bans}:
+\begin{itemize}
+  \item \textbf{A new attempt} (default). The trader can buy a new account, which starts at the evaluation again.
+  \item \textbf{A ban.} The trader cannot buy from the firm again.
+\end{itemize}
+Every path is the path for $h = 1$, cut off at the first denial. Let $K$ be the number of payouts for $h = 1$ and $v_j$ what the trader receives from payout $j$. Payout $j$ is reached and honored if $K \ge j$ and the first $j$ requests are honored, so
+\begin{equation}
+  \mathbb{E}[\text{payouts}](h) = \sum_{j \ge 1} h^j\, \mathbb{E}\bigl[v_j \mathbf{1}_{\{K \ge j\}}\bigr].
+  \label{eq:honor}
+\end{equation}
+For $v_j \ge 0$ this is at most $h$ times the value for $h = 1$, and strictly less for $0 < h < 1$ if a second payout with $v_2 > 0$ has a positive probability.
+
+One account is worth the same with and without bans. A ban limits how many follow. Let a trader buy up to $N$ accounts one after the other, let $q$ be the probability that an account ends with a denied payout, and let $X$ be the profit of one account. With bans, account $i$ is bought if none of the $i - 1$ before it ended that way. The accounts are independent, and whether another one is bought depends only on earlier ones, so Wald's identity gives
+\begin{equation}
+  \mathbb{E}[\text{accounts}] = \sum_{i=1}^{N} (1 - q)^{i-1} = \frac{1 - (1 - q)^N}{q}, \qquad
+  \mathbb{E}[\text{profit of the trader}] = \mathbb{E}[X]\; \mathbb{E}[\text{accounts}].
+  \label{eq:ban}
+\end{equation}
+Without bans, or for $q = 0$, the number of accounts is $N$.

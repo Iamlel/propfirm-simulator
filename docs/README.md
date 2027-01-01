@@ -20,6 +20,7 @@
 |:---|:---|
 | **Plan** | One contract that can be bought: a product of a firm in one account size, with one set of options |
 | **Phase** | A part of a plan with its own rules: one or more evaluations, then the funded account |
+| **Personal account** | The trader's own account at a broker, without rules and fees. The baseline for the plans of firms |
 | **Purchase**, **path** | One simulated account, from the first bill to its end |
 | **Floor** | The balance at which the account is lost |
 | **Breach** | The balance reaches the floor, or a hard daily loss limit |

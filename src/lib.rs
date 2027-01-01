@@ -34,12 +34,13 @@ pub use propfirm_simulator_core::{
 };
 pub use propfirm_simulator_mc::{
     BLOCK, Bar, BarReplayConfig, BarReplayModel, BracketModel, BracketParams, BuiltinModel,
-    CSV_HEADER, DayBars, GateReport, IntrabarOrder, MarketModel, ModelKind, NetStats, PayoutPolicy,
-    PolicyRule, ReplayMode, Results, Rng, ScriptModel, ScriptParams, SessionModel, SessionParams,
-    SimError, SimOptions, SimOutput, StochasticVolConfig, StochasticVolModel, StochasticVolState,
-    Strategy, StrategyConfig, Summary, TradeFreePayoutStrategy, TradeFreeState, TrendDist,
-    VolState, VolTargetMode, default_thread_count, gates, mix64, path_seed, run_single_path,
-    simulate, simulate_generic, simulate_model, simulate_raw, simulate_with, trace_path,
-    trace_path_with, try_run_single_path, try_simulate, try_simulate_generic, try_simulate_model,
-    try_simulate_raw, try_simulate_with, try_trace_path, try_trace_path_with,
+    CSV_HEADER, DayBars, GateReport, HonorDraws, HonorPoint, IntrabarOrder, MarketModel, ModelKind,
+    NetStats, PayoutPolicy, PolicyRule, ReplayMode, Results, Rng, ScriptModel, ScriptParams,
+    SessionModel, SessionParams, SimError, SimOptions, SimOutput, StochasticVolConfig,
+    StochasticVolModel, StochasticVolState, Strategy, StrategyConfig, Summary,
+    TradeFreePayoutStrategy, TradeFreeState, TrendDist, VolState, VolTargetMode,
+    default_thread_count, gates, mix64, path_seed, run_single_path, simulate, simulate_generic,
+    simulate_model, simulate_raw, simulate_with, sweep_honor, trace_path, trace_path_with,
+    try_run_single_path, try_simulate, try_simulate_generic, try_simulate_model, try_simulate_raw,
+    try_simulate_with, try_sweep_honor, try_trace_path, try_trace_path_with,
 };

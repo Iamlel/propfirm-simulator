@@ -1,6 +1,7 @@
 //! One contract of a firm ([`Plan`]) and the `.plan` file format.
 //!
-//! A plan has 1 to 4 phases. The last one is the funded account, all others are evaluations. A plan
+//! A plan has 1 to 4 phases. The last one is the funded account, all others are evaluations. The
+//! only exception is a personal account ([`Plan::personal_brokerage`]), which is a single phase. A plan
 //! file has to state every rule, because a rule that was forgotten must not turn into a default
 //! without a word.
 
@@ -10,13 +11,13 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::daily::{self, DailyRule};
-use crate::ddfloor::{self, DdFloorRule};
+use crate::ddfloor::{self, BreachTiming, DdFloorRule};
 use crate::error::{CoreError, ParseError};
 use crate::evalgate::{self, EvalGateRule, ProjectedEval};
 use crate::fees::{self, FeeSchedule};
 use crate::kv::{self, SetStatus};
 use crate::payout::{self, PayoutRule};
-use crate::sizing::{self, SizingRule};
+use crate::sizing::{self, ScalingRow, SizingRule};
 use crate::state::Account;
 
 /// Kind of a phase.
@@ -28,14 +29,27 @@ pub enum PhaseKind {
     Eval,
     /// Funded account, with payouts.
     Funded,
+    /// The trader's own account at a broker. There are no payouts. The balance at the end belongs to
+    /// the trader, also if it is a loss.
+    Personal,
 }
 
 impl PhaseKind {
+    /// For error messages.
+    const fn with_article(self) -> &'static str {
+        match self {
+            Self::Eval => "an evaluation",
+            Self::Funded => "a funded account",
+            Self::Personal => "a personal account",
+        }
+    }
+
     /// Canonical `.plan` text representation.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Eval => "eval",
             Self::Funded => "funded",
+            Self::Personal => "personal",
         }
     }
 }
@@ -44,7 +58,7 @@ impl PhaseKind {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Phase {
-    /// Evaluation or funded account.
+    /// Evaluation, funded account or personal account.
     pub kind: PhaseKind,
     /// Drawdown floor.
     pub floor: DdFloorRule,
@@ -52,9 +66,9 @@ pub struct Phase {
     pub daily: DailyRule,
     /// Contract limits.
     pub sizing: SizingRule,
-    /// Pass conditions (not used in a funded phase).
+    /// Pass conditions (only used in an evaluation).
     pub gate: EvalGateRule,
-    /// Payout rules (not used in an evaluation).
+    /// Payout rules (only used in a funded phase).
     pub pay: PayoutRule,
 }
 
@@ -71,6 +85,12 @@ impl Phase {
         self.kind == PhaseKind::Funded
     }
 
+    /// Whether this is the trader's own account.
+    #[inline]
+    pub fn is_personal(&self) -> bool {
+        self.kind == PhaseKind::Personal
+    }
+
     /// Reads one `.plan` key of a phase, whichever rule group it belongs to.
     pub fn apply_key(&mut self, key: &str, val: &str) -> SetStatus {
         if key == "kind" {
@@ -81,6 +101,10 @@ impl Phase {
                 }
                 "funded" => {
                     self.kind = PhaseKind::Funded;
+                    SetStatus::Ok
+                }
+                "personal" => {
+                    self.kind = PhaseKind::Personal;
                     SetStatus::Ok
                 }
                 _ => SetStatus::Bad,
@@ -107,6 +131,9 @@ impl Phase {
 
     /// Checks every rule group that applies to this phase.
     pub fn validate(&self) -> Result<(), String> {
+        if self.floor.breach == BreachTiming::Never && !self.is_personal() {
+            return Err("breach = never is only for a personal account".to_string());
+        }
         self.floor.validate()?;
         self.daily.validate()?;
         self.sizing.validate()?;
@@ -147,6 +174,11 @@ pub struct Plan {
     /// Evaluations in order, then the funded account.
     pub phases: Vec<Phase>,
 }
+
+/// Name of [`Plan::personal_brokerage`].
+pub const PERSONAL_ID: &str = "personal";
+/// Contract limit of [`Plan::personal_brokerage`], more than any strategy trades.
+const UNLIMITED_CONTRACTS: f64 = 1e9;
 
 /// Longest `id` or `firm`, in bytes.
 pub const MAX_NAME_LEN: usize = 64;
@@ -236,13 +268,14 @@ impl Plan {
                             "`kind` must be the first key of a phase",
                         ));
                     }
-                    if payout::is_payout_key(e.key) && plan.phases[idx].is_eval() {
+                    if payout::is_payout_key(e.key) && !plan.phases[idx].is_funded() {
                         return Err(ParseError::new(
                             source,
                             e.line,
                             format!(
-                                "key '{}' is a payout rule but this phase is an evaluation",
-                                e.key
+                                "key '{}' is a payout rule but this phase is {}",
+                                e.key,
+                                plan.phases[idx].kind.with_article()
                             ),
                         ));
                     }
@@ -355,6 +388,9 @@ impl Plan {
             ));
         }
         let last_idx = self.phases.len() - 1;
+        if last_idx > 0 && self.phases.iter().any(Phase::is_personal) {
+            return fail("a personal account has to be the only phase".to_string());
+        }
         for (i, ph) in self.phases.iter().enumerate() {
             if i == last_idx && ph.is_eval() {
                 return Err(ParseError::new(source, 0, "the last phase must be funded"));
@@ -394,8 +430,11 @@ impl Plan {
                 if rule == "kind" {
                     return Err(format!("'{key}': the kind of a phase cannot be changed"));
                 }
-                if payout::is_payout_key(rule) && phase.is_eval() {
-                    return Err(format!("'{key}': phase {index} is an evaluation"));
+                if payout::is_payout_key(rule) && !phase.is_funded() {
+                    return Err(format!(
+                        "'{key}': phase {index} is {}",
+                        phase.kind.with_article()
+                    ));
                 }
                 phase.apply_key(rule, val)
             }
@@ -435,6 +474,46 @@ impl Plan {
         } else {
             Ok(Self::parse(&text, &source_name)?)
         }
+    }
+
+    /// The trader's own account at a broker, without the rules and fees of a firm: no profit target,
+    /// drawdown floor, daily limit, payout condition or profit split, and no contract limit below a
+    /// billion.
+    ///
+    /// This is the baseline for the plans of firms. The strategy brings its costs, its price model and
+    /// its size, so run it with the same strategy and options. The account trades for
+    /// [`crate::ExecutionConfig::max_days`] days. Micro contracts are a tenth of a mini contract, as at
+    /// most firms.
+    pub fn personal_brokerage() -> Self {
+        Self {
+            id: PERSONAL_ID.to_string(),
+            firm: PERSONAL_ID.to_string(),
+            complete: 1,
+            assumed: "none".to_string(),
+            max_accounts: 1,
+            phases: vec![Phase {
+                kind: PhaseKind::Personal,
+                floor: DdFloorRule {
+                    breach: BreachTiming::Never,
+                    ..Default::default()
+                },
+                sizing: SizingRule {
+                    rows: vec![ScalingRow {
+                        profit: 0.0,
+                        minis: UNLIMITED_CONTRACTS,
+                    }],
+                    micro_ratio: 10.0,
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// Whether this is the trader's own account.
+    #[inline]
+    pub fn is_personal(&self) -> bool {
+        self.phases.last().is_some_and(Phase::is_personal)
     }
 
     /// Whether the plan starts with an evaluation.
@@ -588,6 +667,12 @@ impl Plan {
                     "payout.new_profit_share = {}",
                     fmt_num(p.new_profit_share)
                 );
+                if p.honor_prob != 1.0 {
+                    let _ = writeln!(out, "payout.honor_prob = {}", fmt_num(p.honor_prob));
+                }
+                if p.denial_bans {
+                    let _ = writeln!(out, "payout.denial_bans = 1");
+                }
             }
         }
         out

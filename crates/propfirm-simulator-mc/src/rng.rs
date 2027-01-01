@@ -21,6 +21,29 @@ pub fn path_seed(seed: u64, path_idx: usize) -> u64 {
     mix64(mix64(seed) ^ mix64(idx_mix))
 }
 
+/// The random numbers that decide whether the firm pays, one for each requested payout of a path.
+///
+/// They come from the seed of the path but not from its [`Rng`]. The prices are therefore the same
+/// for every `payout.honor_prob`, and request `i` of a path always gets the same number: a payout
+/// that is paid at 80% is also paid at 90%.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HonorDraws(u64);
+
+impl HonorDraws {
+    /// The numbers of the path with the seed `path_seed`.
+    #[inline]
+    pub fn new(path_seed: u64) -> Self {
+        Self(mix64(path_seed ^ 0xA24B_AED4_963E_E407))
+    }
+
+    /// The next uniform number in `[0, 1)`.
+    #[inline]
+    pub fn next_f64(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        (mix64(self.0) >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+}
+
 /// Random number generator xoshiro256++.
 #[derive(Debug, Clone)]
 pub struct Rng {

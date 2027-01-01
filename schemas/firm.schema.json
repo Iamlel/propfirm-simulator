@@ -82,6 +82,26 @@
       },
       "additionalProperties": true
     },
+    "payout": {
+      "description": "Whether the firm pays what its rules promise, for all of its plans. A phase that states a value in its own payout replaces it.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "honor_prob": {
+              "$ref": "#/$defs/maybeShare"
+            },
+            "denial_bans": {
+              "$ref": "#/$defs/maybeBool"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "commission_rt": {
       "anyOf": [
         {
@@ -986,6 +1006,36 @@
               "minItems": 1,
               "items": {
                 "$ref": "#/$defs/maybeShare"
+              }
+            }
+          ]
+        },
+        "honor_prob": {
+          "description": "Probability that the firm pays a requested payout. null takes the value of the firm, or else 1.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeShare"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeShare"
+              }
+            }
+          ]
+        },
+        "denial_bans": {
+          "description": "Whether a denied payout, which always ends the account, also bans the trader from the firm. null takes the value of the firm, or else false.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maybeBool"
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/maybeBool"
               }
             }
           ]

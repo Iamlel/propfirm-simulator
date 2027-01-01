@@ -38,7 +38,7 @@ pub fn opts(paths: usize, seed: i64, max_days: i64) -> SimOptions {
         paths,
         seed,
         max_days,
-        threads: 0,
+        ..Default::default()
     }
 }
 

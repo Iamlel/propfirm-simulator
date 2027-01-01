@@ -137,6 +137,7 @@ The rules have the same names as in the [plan files](#plan-files) below, without
 | No such rule | `null`, or leave the key out |
 | Not stated by the firm | `"?"`. The loader fills in [an assumption](firm-rules.md#values-that-a-firm-does-not-state) and lists the field under `assumed` |
 | Coupons | See [Prices and coupons](firm-rules.md#prices-and-coupons) |
+| Denied payouts | `honor_prob` and `denial_bans` in the `payout` of a phase, or for all plans in a `payout` object at the top of the file. See [Firms that do not always pay](firm-rules.md#firms-that-do-not-always-pay) |
 
 > [!TIP]
 > An unknown key, a value of the wrong type or a wrong number of entries is an error. Check a file with `propfirm-simulator validate-plan <file>`.
@@ -147,7 +148,7 @@ The rules have the same names as in the [plan files](#plan-files) below, without
 
 A `.plan` file is one plan with every value written out. It has the same syntax as a strategy file, with a header and one section per phase. All keys are required, except where the tables say optional.
 
-The same keys replace a rule for one run, with the phase in front: `phase2.floor_cap=none`, `fee.eval=49`.
+The same keys replace a rule for one run, with the phase in front: `phase2.floor_cap=none`, `fee.eval=49`. `honor_prob` and `denial_bans` also work without the phase.
 
 ### Header
 
@@ -158,7 +159,7 @@ The same keys replace a rule for one run, with the phase in front: `phase2.floor
 | `complete` | `1` when the firm states every rule, else `0` |
 | `assumed` | Assumed fields separated by semicolons, or `none` |
 | `max_accounts` | Funded accounts per person. Not used by the simulation |
-| `phases` | Number of phases, from 1 to 4. The last one is the funded account |
+| `phases` | Number of phases, from 1 to 4. The last one is the funded account. A personal account has only one |
 | `fee.eval` | Price of the evaluation, or of an account without one |
 | `fee.list` | Optional: the full price, where `fee.eval` is a sale price |
 | `fee.coupon` | Optional: the coupon of the firm, such as `90%`, `34.70`, `90%,0%` or `none` |
@@ -171,12 +172,12 @@ The same keys replace a rule for one run, with the phase in front: `phase2.floor
 
 | Key | Meaning |
 | :--- | :--- |
-| `kind` | `eval` or `funded` |
+| `kind` | `eval`, `funded`, or `personal` for the trader's own account. See [Comparing with a personal account](firm-rules.md#comparing-with-a-personal-account) |
 | `dd` | Distance between the peak and the drawdown floor |
 | `dd_ref` | What raises the peak: `static` (nothing), `eod` (the closing balance), `intraday` (open profit) |
 | `dd_gross` | Optional: `1` when the peak follows the profit including withdrawals. `0` by default |
 | `floor_cap` | Level where the floor stops rising, or `none` |
-| `breach` | When the balance is compared with the floor: `intraday` or `eod` |
+| `breach` | When the balance is compared with the floor: `intraday` or `eod`. A personal account can also have `never`, which means no floor. `dd` and `dd_gross` are then `0`, `dd_ref` is `static` and `floor_cap` is `none` |
 | `dll` | Daily loss limit. `0` is off |
 | `dll_action` | `soft` ends the day, `hard` ends the account |
 | `day_profit_cap` | Largest profit that counts per day. `0` is off |
@@ -185,7 +186,7 @@ The same keys replace a rule for one run, with the phase in front: `phase2.floor
 
 ### Evaluation
 
-These keys are required in every phase and have no effect in a funded one.
+These keys are required in every phase and only have an effect in an evaluation.
 
 | Key | Meaning |
 | :--- | :--- |
@@ -200,7 +201,7 @@ These keys are required in every phase and have no effect in a funded one.
 
 ### Payouts
 
-These keys are only used in a funded phase. A list such as `1500,2000` has one entry per payout, and the last one repeats.
+These keys are only used in a funded phase, and a personal account must not have them. A list such as `1500,2000` has one entry per payout, and the last one repeats.
 
 | Key | Meaning |
 | :--- | :--- |
@@ -229,6 +230,8 @@ These keys are only used in a funded phase. A list such as `1500,2000` has one e
 | `payout.lifetime_cap` | Most that can be withdrawn in total. `0` is off |
 | `payout.monthly_cap` | Optional: most that can be withdrawn per month. `0` is off, the default |
 | `payout.new_profit_share` | From the second payout on, new profit has to be at least this share of the payout. `0` is off |
+| `payout.honor_prob` | Optional: probability that the firm pays a requested payout, from `0` to `1`. `1` by default. A denied payout ends the account |
+| `payout.denial_bans` | Optional: `1` when a denied payout also bans the trader from the firm. With `0`, the default, the trader can buy a new account |
 
 ### Example
 
@@ -327,7 +330,7 @@ payout.new_profit_share = 0
 > [!NOTE]
 > In JSON, a figure that is an average over no path at all is `0`: look at `n_passed` and `n_paid`, or at the table, which prints `n/a`.
 
-"Per purchase" is an average over all paths. "Per funded account" is an average over the paths that reached the funded account.
+"Per purchase" is an average over all paths. "Per funded account" is an average over the paths that reached the funded account. A personal account counts as one purchase and as a funded account.
 
 | Key | Meaning |
 | :--- | :--- |
@@ -338,9 +341,15 @@ payout.new_profit_share = 0
 | `p_paid` | Share of the purchases with at least one payout |
 | `mean_payouts` | Payouts per purchase |
 | `gross_per_purchase` | Withdrawals per purchase, before the profit split |
-| `net_payout_per_purchase` | What the trader gets per purchase, after the split and payout fees |
+| `net_payout_per_purchase` | What the trader gets per purchase, after the split and payout fees. In a personal account: the final balance, also if it is negative |
 | `fees_per_purchase` | What the trader pays per purchase |
 | `ev`, `ev_se` | Average profit per purchase, payouts minus fees, and its standard error |
+| `days_per_purchase` | Trading days per purchase, evaluation and funded account together |
+| `ev_per_day`, `ev_per_day_se` | Average profit per trading day, `ev / days_per_purchase`, and its standard error. Use it to compare plans that last differently long |
+| `accounts` | Accounts that one trader buys from the firm in a row, as set by `accounts=10`. Always `1` for a personal account |
+| `accounts_per_trader` | How many of them a trader really buys on average. Fewer than `accounts` only with `payout.denial_bans` |
+| `p_banned` | Share of the traders that the firm bans |
+| `ev_per_trader`, `ev_per_trader_se` | Average profit of a trader from all of these accounts together, and its standard error. With bans, it needs [far more paths than accounts](firm-rules.md#firms-that-do-not-always-pay) |
 | `net_p05`, `net_p50`, `net_p95`, `net_max` | 5%, 50% and 95% quantile, and the highest profit of a purchase |
 | `mean_T_funded` | Trading days per funded account |
 | `gross_per_funded` | Withdrawals per funded account, before the profit split |
@@ -352,11 +361,14 @@ payout.new_profit_share = 0
 | `frac_timeout` | Share that ran out of time in the evaluation |
 | `frac_graduated` | Share that took the last payout of the account |
 | `frac_horizon` | Share still running at the end: after `max_days`, after `eval_give_up_days`, or without more script or bar data |
+| `frac_denied` | Share whose account the firm closed instead of paying, see `payout.honor_prob` |
 | `mean_days_first_payout` | Funded days up to the first payout |
 | `mean_days_total_first_payout` | Days from the purchase to the first payout |
 | `n_passed`, `n_paid` | Number of paths that reached the funded account, and number with a payout |
 
-The table also shows `paid_if_funded`, which is `n_paid / n_passed`. A CSV file has the same columns as the JSON object except `assumed`, `n_passed`, `n_paid`, `fair_game_adj` and `fair_game_adj_se`.
+The table also shows `paid_if_funded`, which is `n_paid / n_passed`. A CSV file has the same columns as the JSON object except `assumed`, `n_passed`, `n_paid`, `fair_game_adj`, `fair_game_adj_se`, `frac_denied` and the eight figures from `days_per_purchase` to `ev_per_trader_se`. For `ev_per_day`, use the table or JSON. The other `frac_` columns therefore add up to `1 - frac_denied`.
+
+`sweep-honor` prints a JSON array with one such object per probability, which has `honor_prob` as an additional key. In a CSV file, the name of the plan is followed by the probability, such as `some.plan.50k honor_prob=0.9`.
 
 ### Trace
 
@@ -365,9 +377,9 @@ With `trace=1`, `run` first prints one line per day:
 | Column | Meaning |
 | :--- | :--- |
 | `day`, `phase` | Day of the path, and number of the phase |
-| `x`, `m`, `f` | Balance, peak for the drawdown, and drawdown floor |
+| `x`, `m`, `f` | Balance, peak for the drawdown, and drawdown floor (`-inf` without one) |
 | `d` | Profit of the day |
 | `b`, `p` | Best day and profit since the last payout |
 | `n`, `w` | Trading days and winning days since the last payout |
 | `k` | Payouts so far |
-| `event` | `passed`, `breach`, `blocked`, `timeout`, `gave up`, `payout <amount for the trader>`, or nothing |
+| `event` | `passed`, `breach`, `blocked`, `timeout`, `gave up`, `payout <amount for the trader>`, `denied` when the firm refused a payout, or nothing |

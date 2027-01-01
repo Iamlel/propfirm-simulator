@@ -36,6 +36,8 @@ pub enum Scope {
 #[derive(Debug, Clone)]
 pub struct Rules {
     pub funded: bool,
+    /// The trader's own account: no floor and no payouts. The final balance belongs to the trader.
+    pub personal: bool,
     pub dd: Cents,
     pub trail: Trail,
     pub gross: bool,
@@ -80,6 +82,8 @@ pub struct Rules {
     pub split_above: Ratio,
     pub pay_fee: Cents,
     pub pay_fee_pct: Ratio,
+    /// Probability that a requested payout is paid. A refusal closes the account.
+    pub honor: f64,
     /// Position limit by start-of-day profit, in tenths of a contract.
     pub ladder: Vec<(Cents, i64)>,
 }
@@ -88,6 +92,7 @@ impl Rules {
     pub fn eval(dd: Cents, target: Cents) -> Self {
         Self {
             funded: false,
+            personal: false,
             dd,
             trail: Trail::Static,
             gross: false,
@@ -129,6 +134,7 @@ impl Rules {
             split_above: (0, 1),
             pay_fee: 0,
             pay_fee_pct: (0, 1),
+            honor: 1.0,
             ladder: vec![(0, 50)],
         }
     }
@@ -151,12 +157,21 @@ impl Rules {
         }
     }
 
+    pub fn personal() -> Self {
+        Self {
+            personal: true,
+            ..Self::funded(0)
+        }
+    }
+
     /// The same contract in the simulator's types.
     pub fn to_phase(&self) -> Phase {
         let usd = |c: Cents| c as f64 / 100.0;
         let share = |r: Ratio| r.0 as f64 / r.1 as f64;
         let mut ph = Phase {
-            kind: if self.funded {
+            kind: if self.personal {
+                PhaseKind::Personal
+            } else if self.funded {
                 PhaseKind::Funded
             } else {
                 PhaseKind::Eval
@@ -171,7 +186,9 @@ impl Rules {
         };
         ph.floor.gross = self.gross;
         ph.floor.cap = self.cap.map(usd);
-        ph.floor.breach = if self.eod_breach {
+        ph.floor.breach = if self.personal {
+            BreachTiming::Never
+        } else if self.eod_breach {
             BreachTiming::Eod
         } else {
             BreachTiming::Intraday
@@ -247,6 +264,7 @@ impl Rules {
         ph.pay.floor_after = self.floor_after.map(usd);
         ph.pay.lifetime_cap = usd(self.lifetime_cap);
         ph.pay.monthly_cap = usd(self.monthly_cap);
+        ph.pay.honor_prob = self.honor;
         ph.pay.new_profit_share = self.new_profit_share.map_or(0.0, share);
         ph
     }
@@ -416,12 +434,14 @@ pub struct Exact {
     pub timeout: f64,
     pub graduated: f64,
     pub horizon: f64,
+    pub denied: f64,
     pub days_to_pass: Moments,
     pub days: Moments,
     pub x_end: Moments,
     pub payouts: Moments,
     pub first_pay_day: Moments,
-    /// Probability of each total withdrawn amount, in cents.
+    /// Probability of each total withdrawn amount, in cents. In a personal account that is the final
+    /// balance.
     pub gross: BTreeMap<Cents, f64>,
     /// `E[x_end + gross + cost + forfeit]`, zero for a fair game.
     pub fair_game: f64,
@@ -472,6 +492,9 @@ impl<'a> Oracle<'a> {
     }
 
     fn floor(&self, m: Cents, f_min: Cents) -> Cents {
+        if self.rules.personal {
+            return NO_FLOOR;
+        }
         let mut f = m - self.rules.dd;
         if let Some(cap) = self.rules.cap {
             f = f.min(cap);
@@ -844,7 +867,7 @@ impl<'a> Oracle<'a> {
                     open = still_open;
                     entries += 1;
                 }
-                for ((x, m, failed, traded), p) in closed {
+                for ((x, m, failed, traded), mut p) in closed {
                     let mut e = s;
                     let d = self.recognized(x - x_day);
                     out.fair_game += p * (x - x_day - d) as f64 / 100.0;
@@ -867,21 +890,31 @@ impl<'a> Oracle<'a> {
                         e.w += i64::from(Self::is_win(d, win_min));
                     }
                     e.since += 1;
-                    let end = |out: &mut Exact, e: &State| {
+                    let end = |out: &mut Exact, e: &State, p: f64| {
                         out.days.add(day as f64, p);
                         *out.end_day.entry(day).or_insert(0.0) += p;
                         out.x_end.add(e.x as f64 / 100.0, p);
                         out.payouts.add(e.k as f64, p);
                         out.fair_game += p * (e.x + e.wd) as f64 / 100.0;
-                        *out.gross.entry(e.wd).or_insert(0.0) += p;
+                        let total = if r.personal { e.x } else { e.wd };
+                        *out.gross.entry(total).or_insert(0.0) += p;
                     };
                     if failed {
                         out.breach += p;
-                        end(&mut out, &e);
+                        end(&mut out, &e, p);
                         continue;
                     }
                     if r.funded {
-                        if let Some(amount) = self.payout_amount(&e) {
+                        if let Some(amount) = self.payout_amount(&e).filter(|_| !r.personal) {
+                            let refused = p * (1.0 - r.honor);
+                            if refused > 0.0 {
+                                out.denied += refused;
+                                end(&mut out, &e, refused);
+                            }
+                            p *= r.honor;
+                            if p == 0.0 {
+                                continue;
+                            }
                             let net = self.net_payout(&e, amount);
                             out.net += p * net;
                             out.net_sq += p * net * net;
@@ -899,7 +932,7 @@ impl<'a> Oracle<'a> {
                             (e.best, e.p, e.n, e.w, e.since) = (0, 0, 0, 0, 0);
                             if r.max_count > 0 && e.k >= r.max_count {
                                 out.graduated += p;
-                                end(&mut out, &e);
+                                end(&mut out, &e, p);
                                 continue;
                             }
                         }
@@ -909,24 +942,24 @@ impl<'a> Oracle<'a> {
                                 .is_some_and(|ratio| !Self::within(d, ratio, r.target));
                         if blocked {
                             out.blocked += p;
-                            end(&mut out, &e);
+                            end(&mut out, &e, p);
                             continue;
                         }
                         if self.gate(e.x, e.best) && e.n >= r.min_days && e.w >= r.win_days {
                             out.passed += p;
                             out.days_to_pass.add(day as f64, p);
-                            end(&mut out, &e);
+                            end(&mut out, &e, p);
                             continue;
                         }
                         if time_limit.is_some_and(|limit| day >= limit) {
                             out.timeout += p;
-                            end(&mut out, &e);
+                            end(&mut out, &e, p);
                             continue;
                         }
                     }
                     if day == last_day {
                         out.horizon += p;
-                        end(&mut out, &e);
+                        end(&mut out, &e, p);
                         continue;
                     }
                     *tomorrow.entry(self.canonical(e)).or_insert(0.0) += p;

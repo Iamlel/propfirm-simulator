@@ -112,6 +112,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             seed: 42,
             max_days: 250,
             threads: 0,
+            ..Default::default()
         },
     )?;
     println!(
@@ -166,6 +167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 seed: 7,
                 max_days: 250,
                 threads: 0,
+                ..Default::default()
             },
         )?;
         println!(

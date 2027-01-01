@@ -22,29 +22,34 @@ pub mod zig_table;
 /// The smaller number. Faster than `f64::min`, because it does not care about NaN.
 #[inline(always)]
 pub fn fmin(a: f64, b: f64) -> f64 {
+    debug_assert!(!a.is_nan() && !b.is_nan());
     if a < b { a } else { b }
 }
 
 /// The larger number. Faster than `f64::max`, because it does not care about NaN.
 #[inline(always)]
 pub fn fmax(a: f64, b: f64) -> f64 {
+    debug_assert!(!a.is_nan() && !b.is_nan());
     if a > b { a } else { b }
 }
 
 use propfirm_simulator_core::{
     Billing, BreachTiming, ConsAction, ConsScope, DdRef, DllAction, EndReason, FracBase,
-    PathRecord, Phase, Plan, ScalingOverride, ScalingRow, SplitTier, kv,
+    PathRecord, PayoutRule, Phase, PhaseKind, Plan, ScalingOverride, ScalingRow, SplitTier, kv,
 };
 
 use crate::policy::PayoutPolicy;
+use crate::rng::HonorDraws;
 use crate::strategy::StrategyConfig;
 use crate::traits::Strategy;
 
 /// The rules of one [`Phase`]. Names starting with `pay_` come from [`propfirm_simulator_core::PayoutRule`].
 #[derive(Debug, Clone, Copy)]
 pub struct FastPhase {
-    /// Evaluation or funded account.
+    /// Whether this is an evaluation.
     pub is_eval: bool,
+    /// Whether this is the trader's own account.
+    pub is_personal: bool,
     /// Drawdown distance.
     pub dd: f64,
     /// What the floor follows.
@@ -145,6 +150,8 @@ pub struct FastPhase {
     pub pay_monthly_cap: f64,
     /// Share of a later payout that has to be new profit (`0.0` = off).
     pub pay_new_profit_share: f64,
+    /// Probability that the firm pays a requested payout.
+    pub pay_honor_prob: f64,
     /// Below this balance no payout is possible, so most days need no further test. Minus infinity
     /// if there is no such level.
     pub quick_pay_x: f64,
@@ -156,6 +163,7 @@ impl Default for FastPhase {
     fn default() -> Self {
         Self {
             is_eval: true,
+            is_personal: false,
             dd: 0.0,
             dd_ref: DdRef::Static,
             dd_gross: false,
@@ -212,6 +220,7 @@ impl Default for FastPhase {
             pay_lifetime_cap: 0.0,
             pay_monthly_cap: 0.0,
             pay_new_profit_share: 0.0,
+            pay_honor_prob: 1.0,
             quick_pay_x: f64::NEG_INFINITY,
             track_day_stats: false,
         }
@@ -275,6 +284,27 @@ impl FastPlan {
 
 impl FastPhase {
     fn try_from_phase(ph: &Phase) -> Option<Self> {
+        if ph.is_personal() {
+            // The payout rules have no effect. Without a payout, no balance is too high for a
+            // shortcut.
+            let ph = Phase {
+                kind: PhaseKind::Funded,
+                pay: PayoutRule::default(),
+                ..ph.clone()
+            };
+            return Some(Self {
+                is_personal: true,
+                pay_min: f64::INFINITY,
+                quick_pay_x: f64::INFINITY,
+                ..Self::try_from_phase(&ph)?
+            });
+        }
+        // Without a floor, no balance is too low either.
+        let dd = if ph.floor.breach == BreachTiming::Never {
+            f64::INFINITY
+        } else {
+            ph.floor.dd
+        };
         if ph.sizing.rows.len() > 32
             || ph.pay.consistency.as_slice().len() > 8
             || ph.pay.min_profit.as_slice().len() > 8
@@ -285,12 +315,12 @@ impl FastPhase {
         }
         let mut fp = Self {
             is_eval: ph.is_eval(),
-            dd: ph.floor.dd,
+            dd,
             dd_ref: ph.floor.ref_kind,
             dd_gross: ph.floor.gross,
             floor_cap: ph.floor.cap.unwrap_or(f64::INFINITY),
             has_floor_cap: ph.floor.cap.is_some(),
-            static_floor: fmin(-ph.floor.dd, ph.floor.cap.unwrap_or(f64::INFINITY)),
+            static_floor: fmin(-dd, ph.floor.cap.unwrap_or(f64::INFINITY)),
             breach: ph.floor.breach,
             dll: ph.daily.dll,
             dll_action: ph.daily.action,
@@ -330,6 +360,7 @@ impl FastPhase {
             pay_lifetime_cap: ph.pay.lifetime_cap,
             pay_monthly_cap: ph.pay.monthly_cap,
             pay_new_profit_share: ph.pay.new_profit_share,
+            pay_honor_prob: ph.pay.honor_prob,
             quick_pay_x: if !ph.is_eval()
                 && ph.pay.frac_base == FracBase::Balance
                 && ph.pay.frac > 0.0
@@ -415,7 +446,7 @@ impl FastPhase {
     #[inline(always)]
     pub fn contracts_for_entry(&self, s: &FastStrategy, x_day: f64, want: f64) -> f64 {
         let mut lim = self.sizing_allowed(x_day);
-        if s.ov_kind != OvKind::None {
+        if s.ov_kind != OvKind::None && !self.is_personal {
             let ov = s.ov_cap(self.is_eval, x_day);
             if ov < lim {
                 lim = ov;
@@ -693,10 +724,28 @@ pub struct FastAccount {
     pub bits: u64,
     /// Number of those bits.
     pub nbits: u8,
+    /// Decides whether the firm pays a payout.
+    pub honor: HonorDraws,
 }
 
 impl FastAccount {
-    /// Starts the next phase with a new account. Only the unused random bits stay.
+    /// The account at the start of the path with the seed `path_seed`.
+    #[inline(always)]
+    pub fn new(path_seed: u64) -> Self {
+        Self {
+            honor: HonorDraws::new(path_seed),
+            ..Default::default()
+        }
+    }
+
+    /// Whether the firm pays a requested payout, as [`propfirm_simulator_core::PayoutRule::honors`].
+    #[inline(always)]
+    fn is_honored(&mut self, ph: &FastPhase) -> bool {
+        let h = ph.pay_honor_prob;
+        h >= 1.0 || (h > 0.0 && self.honor.next_f64() < h)
+    }
+
+    /// Starts the next phase with a new account. Only the random numbers stay.
     #[inline(always)]
     pub fn start_phase(&mut self) {
         self.x = 0.0;
@@ -866,6 +915,9 @@ pub fn end_of_day(
         && a.w >= ph.pay_win_days
         && let Some(amt) = quote_payout(ph, s, a)
     {
+        if !a.is_honored(ph) {
+            return FastDayOutcome::Ended(EndReason::Denied);
+        }
         let share = payout_share(ph, a, amt);
         let net = share * (1.0 - ph.pay_fee_pct) - ph.pay_fee;
         a.x -= amt;

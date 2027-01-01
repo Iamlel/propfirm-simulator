@@ -7,6 +7,7 @@
 \setlength{\cftpartnumwidth}{2em}
 \setlength{\cftsecindent}{1.5em}
 \setlength{\cftsubsecindent}{3.5em}
+\renewcommand{\cftsubsecleader}{\hfill}% no dots before the page number
 \usepackage[hidelinks]{hyperref}
 \hypersetup{
   pdftitle={Mathematical Specification of the Prop-Firm Rule Engine},
@@ -19,8 +20,8 @@
 \newtheorem{proposition}{Proposition}
 \newtheorem{remark}{Remark}
 
-% part1_state_machine.tex is also part of the paper. The paper defines these three macros
-% itself, with empty \simref and \simonly, to leave out names that only matter to the code.
+% part1_state_machine.tex has to make sense without part 2 and without the code. It marks names
+% and text that only matter to the simulator, so that empty \simref and \simonly leave them out.
 \newcommand{\simref}[1]{ (\texttt{#1})}% a module, type or key
 \newcommand{\simonly}[1]{#1}% text about the simulator only
 \newcommand{\wdshare}{\beta_{\mathrm{wd}}}% share of the base that one payout can take
@@ -40,7 +41,7 @@ This document provides the exact mathematical definition of the prop-firm accoun
 
 \part{The Account State Machine}
 
-% The file is written one heading level down, so that the paper can put it inside a section.
+% The file is written one heading level down, so its headings are raised by one level here.
 \begingroup
 \let\subsubsection\subsection
 \let\subsection\section

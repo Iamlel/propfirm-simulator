@@ -54,7 +54,8 @@ pub trait MarketModel: Send + Sync {
         false
     }
 
-    /// Whether every path is the same. Then only one is simulated.
+    /// Whether the prices are the same on every path. Then only one path is simulated, unless chance
+    /// decides which payouts the firm honors (`payout.honor_prob`).
     #[inline]
     fn is_deterministic(&self) -> bool {
         false

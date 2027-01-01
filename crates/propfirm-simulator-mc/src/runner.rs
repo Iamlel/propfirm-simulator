@@ -31,7 +31,7 @@ use crate::fast::{
     session_fast::{SessionContext, run_session_block_with_ctx},
 };
 use crate::model::ModelKind;
-use crate::rng::{Rng, path_seed};
+use crate::rng::{HonorDraws, Rng, path_seed};
 use crate::stats::{Results, Summary, net_stats_impl};
 use crate::strategy::StrategyConfig;
 use crate::traits::{MarketModel, Strategy};
@@ -42,14 +42,24 @@ pub const BLOCK: usize = 1000;
 /// The options of a run, the same as those of `propfirm-simulator run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SimOptions {
-    /// Number of paths, one purchase each. Always 1 for a model without randomness.
+    /// Number of paths, one purchase each. Always 1 if nothing is random: neither the model nor
+    /// whether the firm pays (`payout.honor_prob`).
     pub paths: usize,
     /// Seed of the random numbers.
     pub seed: i64,
-    /// Trading days to simulate in the funded account.
+    /// Trading days to simulate in the funded account, or in a personal account.
     pub max_days: i64,
     /// Number of threads. `0` means [`default_thread_count`].
     pub threads: usize,
+    /// Accounts that one trader buys from the firm, one after the other. Only used for the figures
+    /// per trader, such as [`Results::ev_per_trader`]. A ban ends it earlier.
+    #[serde(default = "default_accounts")]
+    pub accounts: i64,
+}
+
+/// Default of [`SimOptions::accounts`].
+fn default_accounts() -> i64 {
+    10
 }
 
 impl Default for SimOptions {
@@ -59,6 +69,7 @@ impl Default for SimOptions {
             seed: 1,
             max_days: 500,
             threads: 0,
+            accounts: default_accounts(),
         }
     }
 }
@@ -74,6 +85,13 @@ impl SimOptions {
                 "max_days must be between 1 and {}, got {}",
                 kv::MAX_COUNT,
                 self.max_days
+            )));
+        }
+        if !(1..=kv::MAX_COUNT).contains(&self.accounts) {
+            return Err(SimError::Options(format!(
+                "accounts must be between 1 and {}, got {}",
+                kv::MAX_COUNT,
+                self.accounts
             )));
         }
         Ok(())
@@ -186,6 +204,12 @@ fn finish_output(
         &plan.assumed,
         &summary,
         &ns,
+    )
+    .with_trader(
+        &summary,
+        // Nobody has to buy a personal account again.
+        if plan.is_personal() { 1 } else { opts.accounts },
+        (plan.funded_phase()).is_some_and(|ph| ph.pay.denial_bans),
     );
     SimOutput {
         results,
@@ -233,6 +257,7 @@ fn run_path_checked<S: Strategy, M: MarketModel>(
         model_cap: i64,
         strat_state: S::State,
         model_state: M::State,
+        honor: HonorDraws,
     }
 
     impl<S: Strategy, M: MarketModel> PathHooks for Driver<'_, S, M> {
@@ -281,6 +306,11 @@ fn run_path_checked<S: Strategy, M: MarketModel>(
             self.strategy
                 .on_payout(account, quote, &mut self.strat_state)
         }
+
+        #[inline]
+        fn honor_draw(&mut self) -> f64 {
+            self.honor.next_f64()
+        }
     }
 
     let pseed = path_seed(seed, path_idx);
@@ -292,6 +322,7 @@ fn run_path_checked<S: Strategy, M: MarketModel>(
         model_cap: model.max_entries_per_day(i64::MAX),
         strat_state: S::State::default(),
         model_state: M::State::default(),
+        honor: HonorDraws::new(pseed),
     };
     account::run_path_with(plan, cfg, trace_rows, &mut driver)
 }
@@ -305,7 +336,8 @@ fn simulate_with_raw<S: Strategy, M: MarketModel>(
 ) -> Result<(Summary, Vec<f64>), SimError> {
     opts.validate()?;
     let cfg = check_generic(plan, strategy, model, opts.max_days)?;
-    let paths = if model.is_deterministic() {
+    let honor_is_random = (plan.funded_phase()).is_some_and(|ph| ph.pay.honor_is_random());
+    let paths = if model.is_deterministic() && !honor_is_random {
         1
     } else {
         opts.paths
@@ -544,6 +576,73 @@ where
     F: Fn(&StrategyConfig, &mut TradeContext<'_>, &mut Rng) + Send + Sync,
 {
     or_panic(try_simulate_model(plan, strategy, opts, trade_fn))
+}
+
+// ---------------------------------------------------------------------------
+// Firms that do not always pay
+// ---------------------------------------------------------------------------
+
+/// The figures for one value of [`propfirm_simulator_core::PayoutRule::honor_prob`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HonorPoint {
+    /// Probability that the firm pays a requested payout.
+    pub honor_prob: f64,
+    /// The figures of the run with it.
+    #[serde(flatten)]
+    pub results: Results,
+}
+
+/// Runs [`try_simulate`] once for each probability that the firm pays a requested payout, in the
+/// given order.
+///
+/// Everything else stays the same, also the prices of each path. The difference between two points
+/// is therefore more precise than between two unrelated runs, above all for similar probabilities.
+pub fn try_sweep_honor(
+    plan: &Plan,
+    strategy: &StrategyConfig,
+    opts: SimOptions,
+    honor_probs: &[f64],
+) -> Result<Vec<HonorPoint>, SimError> {
+    if honor_probs.is_empty() {
+        return Err(SimError::Options("no honor_prob to simulate".to_string()));
+    }
+    if plan.is_personal() {
+        return Err(SimError::Options(
+            "a personal account has no payouts that a firm could deny".to_string(),
+        ));
+    }
+    // All plans are checked first, so that a bad value does not show up after a long run.
+    let mut plans = Vec::with_capacity(honor_probs.len());
+    for &honor_prob in honor_probs {
+        let mut plan = plan.clone();
+        if let Some(funded) = plan.phases.last_mut() {
+            funded.pay.honor_prob = honor_prob;
+        }
+        plan.validate(&plan.id)?;
+        plans.push(plan);
+    }
+    (plans.iter().zip(honor_probs))
+        .map(|(plan, &honor_prob)| {
+            Ok(HonorPoint {
+                honor_prob,
+                results: try_simulate(plan, strategy, opts)?.results,
+            })
+        })
+        .collect()
+}
+
+/// Like [`try_sweep_honor`], for input that is known to be valid.
+///
+/// # Panics
+/// Panics if the plan, the strategy, the options or a probability are invalid.
+#[track_caller]
+pub fn sweep_honor(
+    plan: &Plan,
+    strategy: &StrategyConfig,
+    opts: SimOptions,
+    honor_probs: &[f64],
+) -> Vec<HonorPoint> {
+    or_panic(try_sweep_honor(plan, strategy, opts, honor_probs))
 }
 
 // ---------------------------------------------------------------------------

@@ -35,6 +35,8 @@ Without jumps, the variance of a whole day is therefore $\sigma^2 T$ for $\kappa
 \section{Parallel Reproducibility}
 Parallel path execution in \texttt{mc::runner} uses \texttt{rayon} over independent per-path seeds derived via \texttt{SplitMix64} from $(\mathrm{seed}, i)$, grouping paths into fixed blocks of $1{,}000$ and merging block sufficient statistics and per-path net-outcome slices in strict block order. Consequently, all floating-point sums, standard errors, and quantiles are bit-for-bit identical across any thread count.
 
+Whether the firm honors a payout is decided by a second sequence of random numbers, which also depends only on the seed of the path. Request $i$ of a path is honored if its uniform number $U_i$ satisfies $U_i < h$. A path therefore has the same prices for every $h$, and its payouts for a smaller $h$ are the first ones of those for a larger $h$. \texttt{sweep-honor} compares values of $h$ in this way. The figures per trader follow from Eq.~\eqref{eq:ban} and use every path. The average profit of a trader is a function of two averages over the same paths, the profit and the share of denied accounts. Its standard error comes from the delta method and includes their covariance.
+
 \section{Portable First-Passage Reductions (\texttt{mc::fast})}
 To avoid long inner loops without approximation, hardware-specific intrinsics, or \texttt{unsafe} code, \texttt{mc} replaces inner random-walk loops with exact distributional reductions. Each one holds only under the conditions stated in its theorem. ``Exact'' means that the reduction has the same probability distribution as the loop it replaces, up to floating-point rounding. \texttt{tests/exact\_probabilities.rs} compares all \texttt{bracket} engines with an independent calculation that does not use these reductions, and \texttt{tests/market\_models.rs} compares \texttt{session} with numerical integration.
 
@@ -142,7 +144,7 @@ The test without \texttt{exp} is valid because $e^{\xi} \ge 1 + \xi + \tfrac12 \
 
 {\raggedright\noindent\emph{Code:} \texttt{fast/session\_fast.rs} (\texttt{session\_trade\_bridge}, \texttt{session\_bridge\_reflected}, \texttt{session\_bridge\_breach}).\par}
 
-\section{Closed-Form Validation Gates}
+\section{Validation Gates and Baseline}
 The engine verifies 35 automated gates (\texttt{propfirm-simulator gates}). \texttt{tests/difftest\_rust.py} compares random scripts of daily results with another implementation of the same rules.
 
 \subsection{Closed-Form Pass Probabilities}
@@ -160,4 +162,15 @@ If the simulated price is a martingale (no drift), every funded rule combination
   \mathbb{E}\bigl[x_{\mathrm{end}} + W + K_{\mathrm{funded}} + F_{\mathrm{funded}} - A_{\mathrm{fill}}\bigr] = 0,
   \label{eq:martingale}
 \end{equation}
-where $K_{\mathrm{funded}}$ is funded trading cost, $F_{\mathrm{funded}}$ is profit forfeited to \texttt{day\_profit\_cap}, and $A_{\mathrm{fill}}$ is the sum of $a_{\mathrm{fill}}$ over funded trades. The reason is that the balance of the phase starts at $0$ and changes only through price moves, fills away from the simulated price, costs, forfeited profit and withdrawals. The expression in brackets is therefore the sum of position times price change over all price steps. The position is fixed before each step and bounded, the horizon is finite, and each price change has mean zero given the past, so every term has mean zero. The term $A_{\mathrm{fill}}$ is zero for models that fill at the simulated price. It is not zero for a stop clamp: a single standard normal step with a stop at $-\tfrac12$ gains $\varphi(\tfrac12) - \tfrac12 \Phi(-\tfrac12) \approx 0.198$ on average (where $\varphi$ and $\Phi$ are the standard normal density and CDF), because the stop fills better than the price that triggered it. \texttt{Results} reports the identity without $A_{\mathrm{fill}}$ as \texttt{fair\_game\_check} and with it as \texttt{fair\_game\_adj}.
+where $K_{\mathrm{funded}}$ is funded trading cost, $F_{\mathrm{funded}}$ is profit forfeited to \texttt{day\_profit\_cap}, and $A_{\mathrm{fill}}$ is the sum of $a_{\mathrm{fill}}$ over funded trades. The reason is that the balance of the phase starts at $0$ and changes only through price moves, fills away from the simulated price, costs, forfeited profit and withdrawals. The expression in brackets is therefore the sum of position times price change over all price steps. The position is fixed before each step and bounded, the horizon is finite, and each price change has mean zero given the past, so every term has mean zero. This also holds if the firm denies payouts, because the draw is independent of the later prices. The term $A_{\mathrm{fill}}$ is zero for models that fill at the simulated price. It is not zero for a stop clamp: a single standard normal step with a stop at $-\tfrac12$ gains $\varphi(\tfrac12) - \tfrac12 \Phi(-\tfrac12) \approx 0.198$ on average (where $\varphi$ and $\Phi$ are the standard normal density and CDF), because the stop fills better than the price that triggered it. \texttt{Results} reports the identity without $A_{\mathrm{fill}}$ as \texttt{fair\_game\_check} and with it as \texttt{fair\_game\_adj}.
+
+\subsection{Personal Brokerage Account as a Baseline}
+\label{sec:personal}
+The same strategy can trade the trader's own account at a broker (\texttt{Plan::personal\_brokerage}). It is a single phase without a floor ($f = -\infty$), without daily, contract and product limits, and without payouts and fees. Commission, slippage, price model and size are those of the strategy. The account ends after at most $H$ trading days (\texttt{max\_days}), and the trader keeps the final balance, which can be negative. It lasts exactly $H$ days unless the given prices end earlier or a floor is added.
+
+A purchase from a firm lasts a random number of trading days $T$. To compare accounts of different length, let $X$ be the profit of one account and
+\begin{equation}
+  \nu = \frac{\mathbb{E}[X]}{\mathbb{E}[T]}.
+  \label{eq:perday}
+\end{equation}
+By the renewal-reward theorem, this is the long-run profit per trading day of a trader who always starts the next account when one ends and is never banned. If the price is a fair game and every order fills at the market price, $\nu$ of a personal account is minus the average costs of a day, for any $H$.

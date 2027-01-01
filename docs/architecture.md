@@ -48,7 +48,9 @@ The size is cut to the contract limit of the plan, and the costs are paid. With 
 3. A trailing floor rises.
 4. The day is counted, for the evaluation or for the payout window.
 5. In an evaluation: a day that is too large, then the target, then the time limit.
-6. In a funded account: a payout, if one is possible and the strategy wants it.
+6. In a funded account: a payout, if one is possible, the strategy wants it and the firm honors it.
+
+A personal account has no step 6. Its final balance goes to the trader when the path ends.
 
 ## Two engines
 
@@ -73,11 +75,13 @@ Exact means that a shortcut has the same probability distribution as the steps i
 | A trade in one draw | Theorem 1 | [`exact_barrier.rs`](../crates/propfirm-simulator-mc/src/exact_barrier.rs), [`bracket_fast.rs`](../crates/propfirm-simulator-mc/src/fast/bracket_fast.rs) | [`exact_probabilities.rs`](../tests/exact_probabilities.rs), [`market_models.rs`](../tests/market_models.rs) |
 | Many days in one draw | Theorem 2 | [`corridor.rs`](../crates/propfirm-simulator-mc/src/fast/corridor.rs), [`bracket_fast.rs`](../crates/propfirm-simulator-mc/src/fast/bracket_fast.rs) | [`exact_probabilities.rs`](../tests/exact_probabilities.rs), [`market_models.rs`](../tests/market_models.rs) |
 | A session in one draw | Theorem 3 | [`session_fast.rs`](../crates/propfirm-simulator-mc/src/fast/session_fast.rs) | [`market_models.rs`](../tests/market_models.rs) |
-| Fair-game check | Section 10 | [`stats.rs`](../crates/propfirm-simulator-mc/src/stats.rs) | [`market_models.rs`](../tests/market_models.rs), [`gates_and_invariants.rs`](../tests/gates_and_invariants.rs) |
+| Denied payouts | Section 6.4 | [`payout.rs`](../crates/propfirm-simulator-core/src/payout.rs), [`rng.rs`](../crates/propfirm-simulator-mc/src/rng.rs) | [`firm_rules.rs`](../tests/firm_rules.rs), [`exact_probabilities.rs`](../tests/exact_probabilities.rs) |
+| Fair-game check | Section 10.2 | [`stats.rs`](../crates/propfirm-simulator-mc/src/stats.rs) | [`market_models.rs`](../tests/market_models.rs), [`gates_and_invariants.rs`](../tests/gates_and_invariants.rs) |
+| Personal account | Section 10.3 | [`plan.rs`](../crates/propfirm-simulator-core/src/plan.rs), [`account.rs`](../crates/propfirm-simulator-core/src/account.rs) | [`firm_rules.rs`](../tests/firm_rules.rs), [`exact_probabilities.rs`](../tests/exact_probabilities.rs) |
 
 ## Reproducible results
 
-Path `i` gets its random numbers from the seed and `i` only. Paths run in blocks of 1,000, and the blocks are added up in order. The result is therefore the same with any number of threads, down to the last bit.
+Path `i` gets its random numbers from the seed and `i` only. Whether the firm honors a payout comes from separate numbers, so a path has the same prices for every `honor_prob`. Paths run in blocks of 1,000, and the blocks are added up in order. The result is therefore the same with any number of threads, down to the last bit.
 
 ## Tests
 

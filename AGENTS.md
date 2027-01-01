@@ -13,6 +13,8 @@ propfirm-simulator run <firm.json>:<plan id> <file.strategy> paths=200000 seed=1
 ```
 
 - Compare two values of a rule by running twice with the same seed and another `<rule>=<value>`, such as `phase2.floor_cap=none`.
+- `sweep-honor <plan> <strategy> honor_prob=0.8,0.9,1` shows what a plan is worth if the firm denies some payouts. The default is that it always pays.
+- `run personal <strategy>` trades an own account at a broker without rules and fees, as a baseline. Compare `ev_per_day`, not `ev`.
 - A difference in `ev` below about three times `ev_se` can be chance. Raise `paths`.
 - Look at `assumed` before trusting a result. It lists the values that the firm does not state.
 - `trace=1` with `model = script` shows day by day what a rule does.
@@ -47,7 +49,7 @@ One test: `cargo test --release --test firm_rules <name>`. The statistical tests
 2. Apply it in the function of that module that `account.rs` calls.
 3. Write it in `Plan::to_plan_text` (`plan.rs`). Read it from firm files in `catalog.rs`, and describe it in `schemas/firm.schema.json`.
 4. Add it to the fast engine, or let `FastPlan::try_from_plan` return `None` for plans that use it. The generic engine then takes over.
-5. Add it to `docs/file-formats.md`, `docs/firm-rules.md` and the specification. The account rules are in `docs/part1_state_machine.tex`, the price models and the engine in `docs/part2_mc_engine.tex`. The paper includes part 1 as well, so put names of modules and keys in `\simref{…}` there, and other text about the simulator only in `\simonly{…}`. Rebuild the PDF with `latexmk -pdf rule_math.tex` in `docs/`. Code comments cite its sections and theorems by number, so update them if a number changes.
+5. Add it to `docs/file-formats.md`, `docs/firm-rules.md` and the specification. The account rules are in `docs/part1_state_machine.tex`, the price models and the engine in `docs/part2_mc_engine.tex`. Part 1 has to make sense without part 2 and without the code. Put names of modules and keys in `\simref{…}` there, and other text about the simulator only, or references to part 2, in `\simonly{…}`. Rebuild the PDF with `latexmk -pdf rule_math.tex` in `docs/`. Code comments cite its sections and theorems by number, so update them if a number changes.
 6. Test it in `tests/firm_rules.rs` with an example that is worked out by hand. If it changes a probability, add it to the exact calculation in `tests/common/oracle.rs` as well.
 
 ## Add a price model or strategy

@@ -71,13 +71,8 @@ fn strategy_keys_and_defaults_are_documented() {
 #[test]
 fn plan_keys_are_documented() {
     let text = section("Plan files");
-    let optional = [
-        "fee.list",
-        "fee.coupon",
-        "dd_gross",
-        "payout.cons_scope",
-        "payout.monthly_cap",
-    ];
+    let optional = ["fee.list", "fee.coupon", "dd_gross"];
+    let optional = [&optional[..], payout::OPTIONAL_KEYS].concat();
     let required = [
         plan::HEADER_KEYS,
         fees::KEYS,
@@ -89,7 +84,10 @@ fn plan_keys_are_documented() {
         payout::KEYS,
     ]
     .concat();
-    let keys: BTreeSet<&str> = required.into_iter().chain(optional).collect();
+    let keys: BTreeSet<&str> = required
+        .into_iter()
+        .chain(optional.iter().copied())
+        .collect();
     assert_eq!(listed(text), keys);
     for cells in rows(text) {
         let says_optional = cells[1].starts_with("Optional: ");
@@ -132,11 +130,20 @@ fn every_figure_is_documented() {
     assert_eq!(
         only_json,
         [
+            "accounts",
+            "accounts_per_trader",
             "assumed",
+            "days_per_purchase",
+            "ev_per_day",
+            "ev_per_day_se",
+            "ev_per_trader",
+            "ev_per_trader_se",
             "fair_game_adj",
             "fair_game_adj_se",
+            "frac_denied",
             "n_paid",
-            "n_passed"
+            "n_passed",
+            "p_banned"
         ]
     );
     assert!(csv.is_subset(&figures));

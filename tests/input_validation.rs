@@ -14,9 +14,9 @@ use propfirm_simulator::{
     Account, BarReplayConfig, BarReplayModel, CapList, Coupon, CouponBill, DdRef, ExecutionConfig,
     NumList, Phase, PhaseKind, Plan, Rng, ScalingOverride, ScalingRow, SimError, SimOptions,
     SimOutput, SplitTier, StochasticVolConfig, StochasticVolModel, StrategyConfig, run_single_path,
-    simulate, simulate_generic, simulate_model, simulate_raw, simulate_with, trace_path,
-    trace_path_with, try_run_single_path, try_simulate_generic, try_simulate_model,
-    try_simulate_raw, try_trace_path, try_trace_path_with,
+    simulate, simulate_generic, simulate_model, simulate_raw, simulate_with, sweep_honor,
+    trace_path, trace_path_with, try_run_single_path, try_simulate_generic, try_simulate_model,
+    try_simulate_raw, try_sweep_honor, try_trace_path, try_trace_path_with,
 };
 
 type Damage = (&'static str, fn(&mut Plan));
@@ -102,6 +102,15 @@ const BAD_PLANS: &[Damage] = &[
     }),
     ("new profit share above one", |p| {
         p.phases[0].pay.new_profit_share = 1.5
+    }),
+    ("honor probability above one", |p| {
+        p.phases[0].pay.honor_prob = 1.1
+    }),
+    ("negative honor probability", |p| {
+        p.phases[0].pay.honor_prob = -0.1
+    }),
+    ("NaN honor probability", |p| {
+        p.phases[0].pay.honor_prob = f64::NAN
     }),
     ("negative payout fee", |p| p.phases[0].pay.fee = -1.0),
     ("payout fee share above one", |p| {
@@ -290,7 +299,7 @@ fn bad_options_and_models_are_errors_not_empty_results() {
 fn each_try_function_matches_the_one_that_panics() {
     type Call<T> = fn(&Plan, &StrategyConfig, SimOptions) -> T;
     type Pair = (&'static str, Call<Result<String, SimError>>, Call<String>);
-    let calls: [Pair; 8] = [
+    let calls: [Pair; 9] = [
         (
             "simulate",
             |p, s, o| try_simulate(p, s, o).map(show),
@@ -319,6 +328,11 @@ fn each_try_function_matches_the_one_that_panics() {
                     s.mdl.br.trade(ctx, rng)
                 }))
             },
+        ),
+        (
+            "sweep_honor",
+            |p, s, o| try_sweep_honor(p, s, o, &[0.5, 1.0]).map(|r| format!("{r:?}")),
+            |p, s, o| format!("{:?}", sweep_honor(p, s, o, &[0.5, 1.0])),
         ),
         (
             "run_single_path",
@@ -441,6 +455,7 @@ fn plan_text_and_json_round_trip_exactly() {
     pay.max = CapList(vec![Some(1e-7), None, Some(1e15 + 0.125)]);
     pay.min_profit = NumList(vec![0.01, std::f64::consts::PI]);
     pay.floor_after = Some(-0.1);
+    (pay.honor_prob, pay.denial_bans) = (0.1 + 0.2, true);
     plan.phases[0].floor.cap = Some(-1.0 / 7.0);
     plan.phases[0].sizing.rows = vec![
         ScalingRow {
@@ -457,6 +472,40 @@ fn plan_text_and_json_round_trip_exactly() {
     assert_eq!(Plan::parse(&text, "test").unwrap(), plan);
     let json = serde_json::to_string(&plan).unwrap();
     assert_eq!(serde_json::from_str::<Plan>(&json).unwrap(), plan);
+}
+
+#[test]
+fn a_personal_account_round_trips_as_text_and_json() {
+    let plan = Plan::personal_brokerage();
+    let text = plan.to_plan_text();
+    assert!(text.contains("kind = personal") && text.contains("breach = never"));
+    assert!(!text.contains("payout."));
+    assert_eq!(Plan::parse(&text, "text").unwrap(), plan);
+    let json = serde_json::to_string(&plan).unwrap();
+    assert_eq!(serde_json::from_str::<Plan>(&json).unwrap(), plan);
+    let err = Plan::parse(&format!("{text}payout.split = 1\n"), "text").unwrap_err();
+    assert!(err.to_string().contains("a personal account"), "{err}");
+}
+
+/// Plans that were exported before a firm could deny a payout always pay.
+#[test]
+fn plans_without_an_honor_probability_always_pay() {
+    let mut json = serde_json::to_value(funded_plan()).unwrap();
+    let pay = json["phases"][0]["pay"].as_object_mut().unwrap();
+    pay.remove("honor_prob").unwrap();
+    pay.remove("denial_bans").unwrap();
+    assert_eq!(serde_json::from_value::<Plan>(json).unwrap(), funded_plan());
+    assert!(!funded_plan().to_plan_text().contains("honor_prob"));
+    let bad = [0.5, 1.5];
+    let result = try_sweep_honor(&funded_plan(), &coin_strategy(), opts(10, 1, 1), &bad);
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("payout.honor_prob")
+    );
+    let result = try_sweep_honor(&funded_plan(), &coin_strategy(), opts(10, 1, 1), &[]);
+    assert!(result.is_err());
 }
 
 #[test]

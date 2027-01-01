@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::kv;
 use crate::payout::PayoutQuote;
-use crate::plan::{Phase, Plan};
+use crate::plan::{Phase, PhaseKind, Plan};
 use crate::sizing::ScalingOverride;
 use crate::state::Account;
 use crate::trace::TraceRow;
@@ -42,11 +42,13 @@ pub enum EndReason {
     /// The simulation stopped: end of the simulated funded days, the trader gave up the evaluation
     /// (`eval_give_up_days`), or the script or tape ended.
     Horizon = 4,
+    /// The firm refused a payout and closed the account (`payout.honor_prob`).
+    Denied = 5,
 }
 
 impl EndReason {
     /// Number of reasons.
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 6;
 
     /// Name of the reason, as in the CSV columns `frac_<name>`.
     pub const fn as_str(self) -> &'static str {
@@ -56,6 +58,7 @@ impl EndReason {
             Self::Timeout => "timeout",
             Self::Graduated => "graduated",
             Self::Horizon => "horizon",
+            Self::Denied => "denied",
         }
     }
 
@@ -147,6 +150,7 @@ impl ExecutionConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct PathRecord {
     /// The funded account was reached. Always `true` for plans without an evaluation.
+    /// A personal account counts as the funded account here and in the fields below.
     pub passed: bool,
     /// Trading days in evaluations.
     pub t_eval: i64,
@@ -156,7 +160,8 @@ pub struct PathRecord {
     pub payouts: i64,
     /// Money withdrawn, before the profit split.
     pub gross: f64,
-    /// Money the trader got, after the profit split and payout fees.
+    /// Money the trader got, after the profit split and payout fees. In a personal account it is the
+    /// final balance, also if that is negative.
     pub net: f64,
     /// Money the trader paid to the firm: evaluation, activation and monthly fees.
     pub fees: f64,
@@ -477,6 +482,13 @@ pub trait PathHooks {
 
     /// Asks whether to take a payout that is possible today.
     fn accept_payout(&mut self, account: &Account, quote: &PayoutQuote) -> bool;
+
+    /// A uniform random number in `[0, 1)`. The firm pays the requested payout if it is below
+    /// [`crate::PayoutRule::honor_prob`].
+    ///
+    /// Only called for a probability between 0 and 1, once per request. Take it from other random
+    /// numbers than the prices, so that two probabilities are compared on the same prices.
+    fn honor_draw(&mut self) -> f64;
 }
 
 /// Runs one trading day.
@@ -513,12 +525,17 @@ fn run_day<H: PathHooks>(
                 if want.is_nan() || want <= 0.0 {
                     break;
                 }
-                let nc = phase.sizing.contracts_for_entry_with_override(
-                    phase.is_eval(),
-                    account.x_day,
-                    want,
-                    &cfg.scaling_override,
-                );
+                let nc = if phase.is_personal() {
+                    // The limit for a product is a rule of the firm too.
+                    phase.sizing.contracts_for_entry(account.x_day, want)
+                } else {
+                    phase.sizing.contracts_for_entry_with_override(
+                        phase.is_eval(),
+                        account.x_day,
+                        want,
+                        &cfg.scaling_override,
+                    )
+                };
                 if nc <= 0.0 {
                     break;
                 }
@@ -540,10 +557,11 @@ fn run_day<H: PathHooks>(
     // 3: trailing peak
     phase.floor.on_day_end(account);
     // 4: counters of the payout window
-    let q = if phase.is_eval() {
-        phase.gate.win_day_min()
-    } else {
-        phase.pay.win_day_min()
+    let q = match phase.kind {
+        PhaseKind::Eval => phase.gate.win_day_min(),
+        PhaseKind::Funded => phase.pay.win_day_min(),
+        // The payout rules of a personal account are not checked, so nothing may read them.
+        PhaseKind::Personal => 0.0,
     };
     *day_pnl_out = d;
     account.record_day(traded, d, q);
@@ -590,10 +608,20 @@ fn run_day<H: PathHooks>(
         return DayOutcome::Continue;
     }
 
-    // 10: payout
-    let f = phase.floor.level(account);
-    let quote = phase.pay.quote(account, f, cfg.payout_keep);
-    if quote.ok && hooks.accept_payout(account, &quote) {
+    // 10: payout. A personal account has none, its balance is settled at the end of the path.
+    let quote = phase.is_funded().then(|| {
+        let f = phase.floor.level(account);
+        phase.pay.quote(account, f, cfg.payout_keep)
+    });
+    if let Some(quote) = quote.filter(|q| q.ok)
+        && hooks.accept_payout(account, &quote)
+    {
+        if !phase.pay.honors(|| hooks.honor_draw()) {
+            if tracing {
+                event_out.push_str("denied");
+            }
+            return DayOutcome::Ended(EndReason::Denied);
+        }
         let net = phase.pay.execute(account, quote.amount);
         phase.floor.after_payout(account, phase.pay.floor_after());
         account.reset_window();
@@ -642,7 +670,7 @@ pub fn run_path_with<H: PathHooks>(
     while pi < plan.phases.len() {
         let ph = &plan.phases[pi];
         account.start_phase();
-        if ph.is_funded() {
+        if !ph.is_eval() {
             rec.passed = true;
         }
 
@@ -696,6 +724,9 @@ pub fn run_path_with<H: PathHooks>(
             rec.forfeit_funded = account.forfeit;
             rec.fill_adj_funded = account.fill_adj;
         }
+        if ph.is_personal() {
+            rec.net = account.x;
+        }
 
         match outcome {
             DayOutcome::Passed => {
@@ -723,6 +754,10 @@ pub fn run_path_with<H: PathHooks>(
 }
 
 /// [`run_path_with`] for hooks written as closures.
+///
+/// # Panics
+/// Panics if `payout.honor_prob` is between 0 and 1. The closures bring no random numbers to decide
+/// it, so implement [`PathHooks`] for such a plan.
 pub fn run_path<FT, FE, FP>(
     plan: &Plan,
     cfg: &ExecutionConfig,
@@ -759,7 +794,17 @@ where
         fn accept_payout(&mut self, account: &Account, quote: &PayoutQuote) -> bool {
             (self.accept_payout)(account, quote)
         }
+        fn honor_draw(&mut self) -> f64 {
+            unreachable!("checked before the path starts")
+        }
     }
+    // Checked first, so that it does not depend on whether the path gets to a payout.
+    assert!(
+        !plan
+            .funded_phase()
+            .is_some_and(|ph| ph.pay.honor_is_random()),
+        "run_path cannot draw random numbers for payout.honor_prob, use run_path_with"
+    );
     let mut hooks = ClosureHooks {
         play_trade,
         decide_entry,

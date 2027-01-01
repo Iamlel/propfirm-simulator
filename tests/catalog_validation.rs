@@ -281,6 +281,8 @@ fn every_unconfirmed_value_is_recorded() {
             "phases.1.payout.new_profit_share",
             "phase2.payout.new_profit_share",
         ),
+        ("phases.1.payout.honor_prob", "phase2.payout.honor_prob"),
+        ("phases.1.payout.denial_bans", "phase2.payout.denial_bans"),
     ];
     for (path, tag) in unknown {
         let plan = one(path, json!("?"));
@@ -563,6 +565,66 @@ fn known_rules_arrive_unchanged() {
     assert!(err.contains("exclude each other"), "{err}");
 }
 
+/// Whether a firm pays is a property of the firm, so it is written once at the top of the file. A
+/// plan, a size or an option can still differ.
+#[test]
+fn honor_probabilities_come_from_the_firm_or_the_plan() {
+    let load_with = |firm: Value, plan: Value| {
+        let mut doc = template();
+        doc["payout"] = firm;
+        doc["plans"][0]["sizes"] = json!([25000, 50000]);
+        for (key, value) in plan.as_object().unwrap() {
+            doc["plans"][0]["phases"][1]["payout"][key] = value.clone();
+        }
+        load(&doc).map(|firm| {
+            let pay = |p: &Plan| {
+                let pay = &p.phases[1].pay;
+                (pay.honor_prob, pay.denial_bans, p.assumed.clone())
+            };
+            [pay(&firm.plans[0]), pay(&firm.plans[1])]
+        })
+    };
+    let same = |h: f64, bans: bool, assumed: &str| [(); 2].map(|()| (h, bans, assumed.to_string()));
+    let of = |firm: Value, plan: Value| load_with(firm, plan).unwrap();
+    let firm = json!({ "honor_prob": 0.9, "denial_bans": true });
+    assert_eq!(of(Value::Null, json!({})), same(1.0, false, "none"));
+    assert_eq!(of(firm.clone(), json!({})), same(0.9, true, "none"));
+    assert_eq!(
+        of(firm.clone(), json!({ "denial_bans": false })),
+        same(0.9, false, "none")
+    );
+    assert_eq!(
+        of(firm, json!({ "honor_prob": [0.5, null] })),
+        [(0.5, true, "none".into()), (0.9, true, "none".into())]
+    );
+    assert_eq!(
+        of(json!({ "honor_prob": "?" }), json!({})),
+        same(1.0, false, "phase2.payout.honor_prob")
+    );
+    assert_eq!(
+        of(json!({ "honor_prob": "?" }), json!({ "honor_prob": 0.7 })),
+        same(0.7, false, "none")
+    );
+    let schema = include_str!("../schemas/firm.schema.json");
+    let schema: Value = serde_json::from_str(schema).unwrap();
+    for (bad, reason) in [
+        (json!({ "honor_prob": 1.5 }), "between 0 and 1"),
+        (json!({ "honor_prob": "90%" }), "between 0 and 1"),
+        (json!({ "denial_bans": 1 }), "true or false"),
+        (json!({ "honour_prob": 0.9 }), "unknown key 'honour_prob'"),
+        (json!(0.9), "must be an object"),
+    ] {
+        let err = load_with(bad.clone(), json!({})).unwrap_err();
+        assert!(err.contains(reason), "{bad}: {err}");
+        let mut doc = template();
+        doc["payout"] = bad;
+        assert!(!schema_allows(&schema, &schema, &doc), "{doc}");
+    }
+    let mut doc = template();
+    doc["payout"] = json!({ "honor_prob": 0.9, "denial_bans": true });
+    assert!(schema_allows(&schema, &schema, &doc));
+}
+
 #[test]
 fn options_override_only_their_sizes() {
     let mut doc = template();
@@ -616,7 +678,14 @@ fn schema_and_loader_agree_on_keys() {
         assert!(err.contains("is not a known rule"), "{err}");
     }
     let known: HashSet<String> = keys("payout");
-    for key in ["split", "monthly_cap", "new_profit_share", "cons_scope"] {
+    for key in [
+        "split",
+        "monthly_cap",
+        "new_profit_share",
+        "cons_scope",
+        "honor_prob",
+        "denial_bans",
+    ] {
         assert!(known.contains(key), "schema lacks payout.{key}");
     }
 }
@@ -793,6 +862,7 @@ fn every_real_plan_can_be_passed_and_paid() {
             seed: 1,
             max_days: 500,
             threads: 1,
+            ..Default::default()
         };
         simulate(&plan, &s, o).results
     };
@@ -855,6 +925,7 @@ fn engines_agree_on_every_real_plan() {
             seed: i as i64,
             max_days: 120,
             threads: 0,
+            ..Default::default()
         };
         let a = simulate(&plans[id], s, o).results;
         let b = propfirm_simulator::simulate_generic(

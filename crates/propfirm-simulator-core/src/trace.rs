@@ -15,7 +15,7 @@ pub struct TraceRow {
     pub x: f64,
     /// Peak $m$ that the floor follows.
     pub m: f64,
-    /// Drawdown floor $f$.
+    /// Drawdown floor $f$, or `-inf` if there is none. JSON has no infinity and shows `null`.
     pub f: f64,
     /// Profit $d$ of the day, after the daily profit cap.
     pub d: f64,
@@ -30,7 +30,7 @@ pub struct TraceRow {
     /// Payouts $k$ taken in the phase.
     pub k: i64,
     /// What happened: `passed`, `breach`, `blocked`, `timeout`, `gave up`, `payout <net amount>`,
-    /// or nothing.
+    /// `denied` when the firm refused a payout, or nothing.
     pub event: String,
 }
 

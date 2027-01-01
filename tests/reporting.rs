@@ -24,6 +24,7 @@ fn busy_plan(trail: DdRef) -> Plan {
     funded.pay.frac = 0.5;
     funded.pay.split = 0.8;
     funded.pay.max_count = 4;
+    funded.pay.honor_prob = 0.9;
     let mut plan = plan_of(vec![ev, funded]);
     plan.fees.eval = 49.0;
     plan.fees.activation = 100.0;
@@ -167,7 +168,21 @@ fn json_results_round_trip_and_accept_older_files() {
     let text = serde_json::to_string(&r).unwrap();
     assert_eq!(serde_json::from_str::<Results>(&text).unwrap(), r);
     let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
-    for added in ["n_passed", "n_paid", "fair_game_adj", "fair_game_adj_se"] {
+    for added in [
+        "n_passed",
+        "n_paid",
+        "fair_game_adj",
+        "fair_game_adj_se",
+        "frac_denied",
+        "days_per_purchase",
+        "ev_per_day",
+        "ev_per_day_se",
+        "accounts",
+        "accounts_per_trader",
+        "p_banned",
+        "ev_per_trader",
+        "ev_per_trader_se",
+    ] {
         old.as_object_mut().unwrap().remove(added).unwrap();
     }
     let back: Results = serde_json::from_value(old).unwrap();
@@ -188,7 +203,8 @@ fn figures_are_consistent_with_each_other() {
                     + r.frac_blocked
                     + r.frac_timeout
                     + r.frac_graduated
-                    + r.frac_horizon;
+                    + r.frac_horizon
+                    + r.frac_denied;
                 assert!((ends - 1.0).abs() < 1e-12);
                 assert!((r.ev - (r.net_payout_per_purchase - r.fees_per_purchase)).abs() < 1e-9);
                 assert!((r.net_payout_per_purchase - 0.8 * r.gross_per_purchase).abs() < 1e-9);
@@ -295,6 +311,7 @@ fn results_do_not_depend_on_the_thread_count() {
             seed: 9,
             max_days: 50,
             threads,
+            ..Default::default()
         };
         let long = long_ladder(plan.clone());
         [

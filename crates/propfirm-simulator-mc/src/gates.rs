@@ -280,7 +280,7 @@ fn sim_gate(ptext: &str, stext: &str, paths: usize, max_days: i64) -> (Summary, 
             paths,
             seed: GATE_SEED,
             max_days,
-            threads: 0,
+            ..Default::default()
         },
     )
 }

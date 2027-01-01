@@ -44,6 +44,8 @@ pub enum BreachTiming {
     Intraday,
     /// Only at the end of the day, against the floor before that day raises it.
     Eod,
+    /// Never: there is no floor. Only for a personal account, see [`crate::PhaseKind::Personal`].
+    Never,
 }
 
 impl BreachTiming {
@@ -52,6 +54,7 @@ impl BreachTiming {
         match self {
             Self::Intraday => "intraday",
             Self::Eod => "eod",
+            Self::Never => "never",
         }
     }
 }
@@ -137,6 +140,10 @@ impl DdFloorRule {
                     self.breach = BreachTiming::Eod;
                     SetStatus::Ok
                 }
+                "never" => {
+                    self.breach = BreachTiming::Never;
+                    SetStatus::Ok
+                }
                 _ => SetStatus::Bad,
             },
             _ => SetStatus::Unknown,
@@ -146,6 +153,17 @@ impl DdFloorRule {
     /// Checks that every value is in its range.
     pub fn validate(&self) -> Result<(), String> {
         kv::check_non_negative("dd", self.dd)?;
+        let without_floor = Self {
+            breach: BreachTiming::Never,
+            ..Self::default()
+        };
+        if self.breach == BreachTiming::Never && *self != without_floor {
+            return Err(
+                "breach = never means no floor and needs dd = 0, dd_ref = static, dd_gross = 0 and \
+                 floor_cap = none. To add a floor, set breach to intraday or eod first"
+                    .to_string(),
+            );
+        }
         match self.cap {
             Some(cap) if !cap.is_finite() => {
                 Err(format!("floor_cap must be finite or none, got {cap}"))
@@ -154,12 +172,15 @@ impl DdFloorRule {
         }
     }
 
-    /// Current floor $f = \max(\min(m - D, C), f_{\min})$.
+    /// Current floor $f = \max(\min(m - D, C), f_{\min})$, or $-\infty$ if there is none.
     ///
     /// The cap applies to a static floor as well: a cap below `-dd` lowers the floor of a new
     /// account to the cap.
     #[inline]
     pub fn level(&self, a: &Account) -> f64 {
+        if self.breach == BreachTiming::Never {
+            return f64::NEG_INFINITY;
+        }
         let mut f = a.m - self.dd;
         if let Some(cap) = self.cap
             && f > cap

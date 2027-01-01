@@ -50,6 +50,16 @@ fn stubborn(plan: &Plan, max_days: i64, moves: &[f64], per_day: i64) -> PathReco
     )
 }
 
+/// Closures bring no random numbers. A plan that needs them fails before the first day, not only
+/// once a path gets to a payout.
+#[test]
+#[should_panic(expected = "run_path cannot draw random numbers")]
+fn closures_reject_random_denials_before_the_path_starts() {
+    let mut plan = funded_plan();
+    plan.set_rule("phase1.payout.honor_prob", "0.5").unwrap();
+    stubborn(&plan, 1, &[], 0);
+}
+
 #[test]
 fn soft_daily_limit_ends_the_day_for_every_hook() {
     let mut plan = funded_plan();

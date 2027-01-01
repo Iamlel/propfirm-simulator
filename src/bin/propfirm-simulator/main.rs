@@ -20,6 +20,8 @@ out, and what one purchase is worth on average.
 
 Usage:
   propfirm-simulator run <plan> <strategy> [<option>=<value>]... [<rule>=<value>]... [--json]
+  propfirm-simulator sweep-honor <plan> <strategy> [honor_prob=0.8,0.85,0.9,1] [<option>=<value>]...
+                                 [<rule>=<value>]... [--json]
   propfirm-simulator list-plans <file or directory>... [--json]
   propfirm-simulator inspect-rules <plan> [<rule>=<value>]... [--json]
   propfirm-simulator validate-plan <file or directory>...
@@ -28,23 +30,27 @@ Usage:
   propfirm-simulator --help | --version
 
 Arguments:
-  <plan>       <firm.json>:<plan id>, a .plan file, or a plan exported with inspect-rules --json
+  <plan>       <firm.json>:<plan id>, a .plan file, or a plan exported with inspect-rules --json.
+               personal is the trader's own account at a broker, without the rules and fees of a
+               firm. It is the baseline for the same strategy: compare ev_per_day
   <strategy>   a .strategy file
 
 Commands:
   run            simulates many purchases of one plan and prints the figures
+  sweep-honor    runs one plan once for each probability that the firm really pays a payout
   list-plans     prints the plans of firm files, one per line, in the form that run accepts
   inspect-rules  prints every rule of one plan
   validate-plan  checks firm files and plan files
   gates          runs 35 checks of the simulator itself
   run-benchmark  measures the speed
 
-Options of run:
+Options of run and sweep-honor:
   paths=20000    number of simulated purchases
   seed=1         the same seed gives the same result, with any number of threads
-  max_days=500   trading days to simulate in the funded account
+  max_days=500   trading days to simulate in the funded or personal account
+  accounts=10    accounts that one trader buys in a row, for the figures per trader
   threads=0      0 means the environment variable MC_THREADS, or else all hardware threads
-  trace=1        first prints every day of one sample path
+  trace=1        first prints every day of one sample path (only run)
   csv=<file>     appends the figures to a CSV file
   json=<file>    writes the figures to a JSON file
   --json         prints the figures as JSON and nothing else
@@ -53,6 +59,10 @@ Rules:
   Every key of a .plan file replaces that rule for this run, for example phase2.floor_cap=none or
   fee.eval=49. phase1 is the first phase. coupon=... is short for fee.coupon=... : 90% or 34.70 for
   every bill, 90%,0% for the first bill only, none for the full price.
+  honor_prob=0.9 is the probability that the firm really pays a payout, 1 if nothing else is
+  stated. A denied payout ends the account, and the trader can buy a new one. With denial_bans=1
+  the firm also bans the trader, who then buys no more accounts. Both are short for the keys
+  payout.honor_prob and payout.denial_bans of the funded phase, whatever its number.
 
 Exit codes:
   0  success
@@ -100,6 +110,7 @@ fn dispatch(args: &[String]) -> Result<Output, String> {
     };
     match command.as_str() {
         "run" => run::run(rest),
+        "sweep-honor" => run::sweep_honor(rest),
         "list-plans" => plans::list(rest),
         "inspect-rules" => inspect::inspect_rules(rest),
         "validate-plan" => plans::validate(rest),

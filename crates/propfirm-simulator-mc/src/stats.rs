@@ -41,6 +41,14 @@ pub struct Summary {
     pub sum_net: f64,
     /// Fees.
     pub sum_fees: f64,
+    /// Profit of the paths that ended with [`EndReason::Denied`].
+    pub sum_profit_denied: f64,
+    /// Trading days, evaluation and funded account together.
+    pub sum_days: f64,
+    /// Squares of the values in `sum_days`.
+    pub sumsq_days: f64,
+    /// Trading days times profit.
+    pub sum_days_profit: f64,
     /// Funded days.
     pub sum_t_funded: f64,
     /// Withdrawals of the paths that reached the funded account.
@@ -90,6 +98,13 @@ impl Summary {
         self.sum_gross += r.gross;
         self.sum_net += r.net;
         self.sum_fees += r.fees;
+        if r.reason == EndReason::Denied {
+            self.sum_profit_denied += r.net_total();
+        }
+        let days = (r.t_eval + r.t_funded) as f64;
+        self.sum_days += days;
+        self.sumsq_days += days * days;
+        self.sum_days_profit += days * r.net_total();
         let xw = r.x_end + r.gross;
         self.sum_xw += xw;
         self.sumsq_xw += xw * xw;
@@ -108,6 +123,10 @@ impl Summary {
         self.sum_gross += other.sum_gross;
         self.sum_net += other.sum_net;
         self.sum_fees += other.sum_fees;
+        self.sum_profit_denied += other.sum_profit_denied;
+        self.sum_days += other.sum_days;
+        self.sumsq_days += other.sumsq_days;
+        self.sum_days_profit += other.sum_days_profit;
         self.sum_t_funded += other.sum_t_funded;
         self.sum_gross_funded += other.sum_gross_funded;
         self.sum_xend_funded += other.sum_xend_funded;
@@ -429,10 +448,55 @@ pub struct Results {
     /// Standard error of `fair_game_adj`. Not a CSV column.
     #[serde(default)]
     pub fair_game_adj_se: f64,
+    /// Share of the paths that ended with [`EndReason::Denied`]. Not a CSV column.
+    #[serde(default)]
+    pub frac_denied: f64,
+    /// Average trading days per purchase, evaluation and funded account together. Not a CSV column,
+    /// like all figures below.
+    #[serde(default)]
+    pub days_per_purchase: f64,
+    /// Average profit per trading day: `ev / days_per_purchase`. A trader who always starts the next
+    /// account when one ends earns this per day in the long run. It compares plans that last
+    /// differently long, and plans with a personal account.
+    #[serde(default)]
+    pub ev_per_day: f64,
+    /// Standard error of `ev_per_day`.
+    #[serde(default)]
+    pub ev_per_day_se: f64,
+    /// Accounts that one trader buys from the firm, one after the other, unless a ban comes first.
+    /// Always 1 for a personal account.
+    #[serde(default)]
+    pub accounts: i64,
+    /// Average number of accounts that a trader really buys.
+    #[serde(default)]
+    pub accounts_per_trader: f64,
+    /// Share of the traders that the firm bans, see
+    /// [`propfirm_simulator_core::PayoutRule::denial_bans`].
+    #[serde(default)]
+    pub p_banned: f64,
+    /// Average profit of a trader from all of these accounts together.
+    #[serde(default)]
+    pub ev_per_trader: f64,
+    /// Standard error of `ev_per_trader`.
+    #[serde(default)]
+    pub ev_per_trader_se: f64,
+}
+
+/// Average number of accounts of a trader who buys up to `n >= 1`, and its derivative by `q`. After
+/// each account, the firm bans the trader with the probability `q`.
+fn accounts_until_ban(n: f64, q: f64) -> (f64, f64) {
+    if q <= 0.0 {
+        return (n, -0.5 * n * (n - 1.0));
+    }
+    // 1 + (1 - q) + (1 - q)^2 + ..., n terms. Rounding must not make it less than one account or
+    // more than n.
+    let bought = (-(n * (-q).ln_1p()).exp_m1() / q).clamp(1.0, n);
+    (bought, (n * (1.0 - q).powf(n - 1.0) - bought) / q)
 }
 
 impl Results {
-    /// Computes the figures from the sums and the quantiles.
+    /// Computes the figures from the sums and the quantiles. Those per trader are for one account
+    /// and no ban, see [`Self::with_trader`].
     #[allow(clippy::too_many_arguments)]
     pub fn from_summary(
         plan_id: &str,
@@ -447,6 +511,12 @@ impl Results {
         let nf = s.n as f64;
         let pf = s.passed as f64;
         let paidf = s.paid as f64;
+        let days = ratio(s.sum_days, nf);
+        let ev_per_day = ratio(ns.mean, days);
+        // Standard error of a quotient of two averages over the same paths (delta method).
+        let var_days = ratio(s.sumsq_days - nf * days * days, nf - 1.0);
+        let cov = ratio(s.sum_days_profit - nf * days * ns.mean, nf - 1.0);
+        let var = ns.se * ns.se + ratio(ev_per_day * (ev_per_day * var_days - 2.0 * cov), nf);
         Self {
             plan: plan_id.to_string(),
             strategy: strategy_name.to_string(),
@@ -484,7 +554,57 @@ impl Results {
             n_paid: s.paid,
             fair_game_adj: s.fair_game_adjusted(),
             fair_game_adj_se: s.fair_game_adjusted_se(),
+            frac_denied: ratio(s.reasons[EndReason::Denied.index()] as f64, nf),
+            days_per_purchase: days,
+            ev_per_day,
+            ev_per_day_se: ratio(var.max(0.0).sqrt(), days),
+            ..Self::default()
         }
+        .with_trader(s, 1, false)
+    }
+
+    /// Sets the figures per trader. A trader buys `accounts` accounts, at least one, one after the
+    /// other. With `bans`, the first denied payout is the end of it.
+    ///
+    /// The accounts are independent, and whether to go on only depends on the past ones. By Wald's
+    /// identity, the average profit is therefore the average number of accounts times `ev`. This is
+    /// more precise than simulating such traders, because it uses every path.
+    ///
+    /// With `bans`, the figures depend on the share of denied paths. They and the first-order
+    /// standard error are only reliable if there are far more paths than `accounts`. Without a denied
+    /// path among them, `p_banned` is 0, although it can be up to about `3 * accounts / paths`.
+    ///
+    /// `s` has to be the summary that these figures were computed from. [`crate::simulate`] and the
+    /// similar functions already call this.
+    ///
+    /// # Panics
+    /// Panics if `accounts` is less than 1.
+    #[track_caller]
+    pub fn with_trader(mut self, s: &Summary, accounts: i64, bans: bool) -> Self {
+        assert!(accounts >= 1, "accounts must be at least 1, got {accounts}");
+        let nf = s.n as f64;
+        let n = accounts as f64;
+        let q = if bans { self.frac_denied } else { 0.0 };
+        let (bought, slope) = accounts_until_ban(n, q);
+        self.accounts = accounts;
+        self.accounts_per_trader = bought;
+        self.p_banned = (q * bought).min(1.0);
+        self.ev_per_trader = self.ev * bought;
+        // `ev` and `q` are averages over the same paths (delta method). If all or none of them were
+        // denied, `q` does not vary.
+        let by_q = if q > 0.0 && q < 1.0 {
+            self.ev * slope
+        } else {
+            0.0
+        };
+        let covariance = ratio(s.sum_profit_denied, nf) - q * self.ev;
+        let var = (bought * self.ev_se).powi(2)
+            + ratio(
+                2.0 * bought * by_q * covariance + by_q * by_q * q * (1.0 - q),
+                nf - 1.0,
+            );
+        self.ev_per_trader_se = var.max(0.0).sqrt();
+        self
     }
 
     /// The figures as a CSV line with the columns of [`CSV_HEADER`], without a line break at the end.
@@ -544,8 +664,8 @@ impl Results {
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "plan {}  strategy {}  paths {}  seed {}",
-            self.plan, self.strategy, self.paths, self.seed
+            "plan {}  strategy {}  paths {}  seed {}  accounts {}",
+            self.plan, self.strategy, self.paths, self.seed, self.accounts
         );
         if self.complete == 0 {
             let _ = writeln!(
@@ -556,7 +676,7 @@ impl Results {
         }
         let all = self.paths as i64;
         let (funded, paid) = (self.n_passed, self.n_paid);
-        let rows: [(&str, f64, i64); 29] = [
+        let rows: [(&str, f64, i64); 37] = [
             ("pass_rate", self.pass_rate, all),
             ("pass_se", self.pass_se, all),
             ("mean_days_eval_pass", self.mean_days_eval_pass, funded),
@@ -567,6 +687,13 @@ impl Results {
             ("fees_per_purchase", self.fees_per_purchase, all),
             ("ev", self.ev, all),
             ("ev_se", self.ev_se, all),
+            ("days_per_purchase", self.days_per_purchase, all),
+            ("ev_per_day", self.ev_per_day, all),
+            ("ev_per_day_se", self.ev_per_day_se, all),
+            ("accounts_per_trader", self.accounts_per_trader, all),
+            ("p_banned", self.p_banned, all),
+            ("ev_per_trader", self.ev_per_trader, all),
+            ("ev_per_trader_se", self.ev_per_trader_se, all),
             ("net_p05", self.net_p05, all),
             ("net_p50", self.net_p50, all),
             ("net_p95", self.net_p95, all),
@@ -583,6 +710,7 @@ impl Results {
             ("frac_timeout", self.frac_timeout, all),
             ("frac_graduated", self.frac_graduated, all),
             ("frac_horizon", self.frac_horizon, all),
+            ("frac_denied", self.frac_denied, all),
             ("paid_if_funded", ratio(self.p_paid, self.pass_rate), funded),
             ("mean_days_first_payout", self.mean_days_first_payout, paid),
             (

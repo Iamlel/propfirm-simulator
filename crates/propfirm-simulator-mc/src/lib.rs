@@ -47,12 +47,12 @@ pub use error::SimError;
 pub use gates::GateReport;
 pub use model::{BuiltinModel, ModelKind};
 pub use policy::{PayoutPolicy, PolicyRule};
-pub use rng::{Rng, mix64, path_seed};
+pub use rng::{HonorDraws, Rng, mix64, path_seed};
 pub use runner::{
-    BLOCK, SimOptions, SimOutput, default_thread_count, run_single_path, simulate,
-    simulate_generic, simulate_model, simulate_raw, simulate_with, trace_path, trace_path_with,
-    try_run_single_path, try_simulate, try_simulate_generic, try_simulate_model, try_simulate_raw,
-    try_simulate_with, try_trace_path, try_trace_path_with,
+    BLOCK, HonorPoint, SimOptions, SimOutput, default_thread_count, run_single_path, simulate,
+    simulate_generic, simulate_model, simulate_raw, simulate_with, sweep_honor, trace_path,
+    trace_path_with, try_run_single_path, try_simulate, try_simulate_generic, try_simulate_model,
+    try_simulate_raw, try_simulate_with, try_sweep_honor, try_trace_path, try_trace_path_with,
 };
 pub use script::{ScriptModel, ScriptParams};
 pub use session::{SessionModel, SessionParams};

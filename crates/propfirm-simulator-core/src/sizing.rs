@@ -18,7 +18,8 @@ pub struct ScalingRow {
     pub minis: f64,
 }
 
-/// A limit for one product, on top of the ladder of the plan.
+/// A limit of the firm for one product, on top of the ladder of the plan. It has no effect in a
+/// personal account.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScalingOverride {

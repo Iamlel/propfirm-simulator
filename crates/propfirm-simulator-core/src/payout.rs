@@ -4,6 +4,10 @@
 //! can be withdrawn. If the strategy accepts, [`PayoutRule::execute`] books it and returns what the
 //! trader gets after the profit split and fees.
 //!
+//! A firm can also refuse a payout that meets all of its rules. [`PayoutRule::honor_prob`] is the
+//! probability that it pays. A refusal closes the account, and [`PayoutRule::denial_bans`] says
+//! whether the trader can buy another one.
+//!
 //! The payout window is the time since the last payout, or since the start of the funded account.
 //!
 //! Formulas: Section 6 of `docs/rule_math.tex`.
@@ -148,6 +152,19 @@ pub struct PayoutRule {
     /// From the second payout on, the profit of the window has to be at least this share of the
     /// payout. `0.5` allows a payout of twice the new profit.
     pub new_profit_share: f64,
+    /// Probability that the firm pays a requested payout (`1.0` = always). Every request is decided
+    /// on its own. A denied one ends the account as [`crate::EndReason::Denied`].
+    #[serde(default = "always_honored")]
+    pub honor_prob: f64,
+    /// Whether a denied payout also bans the trader from the firm. If not, the trader can buy a new
+    /// account. A single purchase is the same either way, only the figures per trader differ.
+    #[serde(default)]
+    pub denial_bans: bool,
+}
+
+/// Default of [`PayoutRule::honor_prob`], also for exported plans from before it existed.
+fn always_honored() -> f64 {
+    1.0
 }
 
 impl Default for PayoutRule {
@@ -178,12 +195,13 @@ impl Default for PayoutRule {
             lifetime_cap: 0.0,
             monthly_cap: 0.0,
             new_profit_share: 0.0,
+            honor_prob: always_honored(),
+            denial_bans: false,
         }
     }
 }
 
-/// Required `.plan` keys of a funded phase. `payout.cons_scope` (`cycle` by default) and
-/// `payout.monthly_cap` (`0` by default) are optional.
+/// Required `.plan` keys of a funded phase. Those in [`OPTIONAL_KEYS`] can be left out.
 pub const KEYS: &[&str] = &[
     "payout.min_days",
     "payout.win_days",
@@ -210,9 +228,17 @@ pub const KEYS: &[&str] = &[
     "payout.new_profit_share",
 ];
 
+/// Optional `.plan` keys of a funded phase. Their defaults are `cycle`, `0`, `1` and `0`.
+pub const OPTIONAL_KEYS: &[&str] = &[
+    "payout.cons_scope",
+    "payout.monthly_cap",
+    "payout.honor_prob",
+    "payout.denial_bans",
+];
+
 /// Whether `key` belongs to the payout rules, optional keys included.
 pub fn is_payout_key(key: &str) -> bool {
-    key == "payout.cons_scope" || key == "payout.monthly_cap" || KEYS.contains(&key)
+    KEYS.contains(&key) || OPTIONAL_KEYS.contains(&key)
 }
 
 impl PayoutRule {
@@ -453,6 +479,18 @@ impl PayoutRule {
                     }
                 }))
             }
+            "payout.honor_prob" => SetStatus::from_bool(kv::parse_num(val).is_some_and(|v| {
+                if (0.0..=1.0).contains(&v) {
+                    self.honor_prob = v;
+                    true
+                } else {
+                    false
+                }
+            })),
+            "payout.denial_bans" => SetStatus::from_bool(kv::parse_flag(val).is_some_and(|b| {
+                self.denial_bans = b;
+                true
+            })),
             _ => SetStatus::Unknown,
         }
     }
@@ -516,7 +554,8 @@ impl PayoutRule {
         kv::check_share("payout.fee_pct", self.fee_pct)?;
         kv::check_non_negative("payout.lifetime_cap", self.lifetime_cap)?;
         kv::check_non_negative("payout.monthly_cap", self.monthly_cap)?;
-        kv::check_share("payout.new_profit_share", self.new_profit_share)
+        kv::check_share("payout.new_profit_share", self.new_profit_share)?;
+        kv::check_share("payout.honor_prob", self.honor_prob)
     }
 
     /// Checks that the tiers ascend and that the last one has no end.
@@ -718,6 +757,23 @@ impl PayoutRule {
     #[inline]
     pub fn floor_after(&self) -> Option<f64> {
         self.floor_after
+    }
+
+    /// Whether chance decides if a payout is paid. It does not at 0 and 1.
+    #[inline]
+    pub fn honor_is_random(&self) -> bool {
+        self.honor_prob > 0.0 && self.honor_prob < 1.0
+    }
+
+    /// Whether the firm pays a requested payout. `draw` gives a uniform number in `[0, 1)` and is
+    /// only called if chance decides.
+    #[inline]
+    pub fn honors(&self, draw: impl FnOnce() -> f64) -> bool {
+        if self.honor_is_random() {
+            draw() < self.honor_prob
+        } else {
+            self.honor_prob > 0.0
+        }
     }
 
     /// Whether the account has had its last payout.

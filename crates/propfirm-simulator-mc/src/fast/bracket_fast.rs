@@ -1199,7 +1199,7 @@ fn run_intra_climb(
     // With costs above the target, `day_up_step` is negative. The balance has to be below the pass or
     // payout level before the day too.
     let day_up_pos = fmax(pf.day_up_step, 0.0);
-    if !safe_hi.is_finite() || a.x + day_up_pos >= safe_hi || a.t + 1 >= day_limit {
+    if a.x + day_up_pos >= safe_hi || a.t + 1 >= day_limit {
         return false;
     }
 
@@ -1417,7 +1417,9 @@ fn try_multiday_leap(
     let f = ph.floor_level(a);
     let down_room = a.x - f - 1.0e-6;
 
-    let mut up_bound = if ph.is_eval {
+    let mut up_bound = if ph.is_personal {
+        f64::INFINITY
+    } else if ph.is_eval {
         ph.target - 1.0e-6
     } else {
         let f_after = ph.pay_floor_after.map_or(f, |fa| fmax(fa, f));
@@ -1511,7 +1513,7 @@ fn run_bracket_path(
     pseed: u64,
 ) -> PathRecord {
     let mut rng = Rng::from_seed(pseed);
-    let mut a = FastAccount::default();
+    let mut a = FastAccount::new(pseed);
     let mut rec = PathRecord::default();
     let mut act_fee = 0.0;
     let mut reason = EndReason::Horizon;
@@ -1666,6 +1668,9 @@ fn run_bracket_path(
             rec.cost_funded = a.cost;
             rec.forfeit_funded = a.forfeit;
             rec.fill_adj_funded = a.fill_adj;
+        }
+        if ph.is_personal {
+            rec.net = a.x;
         }
 
         match outcome {

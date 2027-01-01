@@ -3,6 +3,7 @@
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+use propfirm_simulator::core::plan::PERSONAL_ID;
 use propfirm_simulator::{FirmCatalog, Phase, Plan, SetStatus, load_firm_json};
 use serde_json::json;
 
@@ -12,11 +13,17 @@ use crate::{Output, take_json_flag, to_json};
 pub fn as_rule<'a>(key: &'a str, value: &'a str) -> Option<(&'a str, &'a str)> {
     let is_rule = key.starts_with("phase")
         || key.starts_with("fee.")
-        || matches!(key, "id" | "firm" | "size" | "max_accounts");
+        || matches!(key, "id" | "firm" | "size" | "max_accounts")
+        || is_honor_key(key);
     match key {
         "coupon" => Some(("fee.coupon", value)),
         _ => is_rule.then_some((key, value)),
     }
+}
+
+/// Whether `key` is short for a payout rule of the funded phase, whatever its number.
+fn is_honor_key(key: &str) -> bool {
+    matches!(key, "honor_prob" | "denial_bans")
 }
 
 /// The error for a `key=value` argument that is neither an option nor a rule.
@@ -31,13 +38,20 @@ pub fn unknown_option(key: &str, value: &str) -> String {
 pub fn load_with_rules(spec: &str, rules: &[(&str, &str)]) -> Result<Plan, String> {
     let mut plan = load(spec)?;
     for (key, val) in rules {
-        plan.set_rule(key, val)?;
+        if is_honor_key(key) {
+            plan.set_rule(&format!("phase{}.payout.{key}", plan.phases.len()), val)?;
+        } else {
+            plan.set_rule(key, val)?;
+        }
     }
     Ok(plan)
 }
 
-/// Loads `<firm.json>:<plan id>`, a `.plan` file, or a plan exported as JSON.
+/// Loads `<firm.json>:<plan id>`, a `.plan` file, a plan exported as JSON, or `personal`.
 fn load(spec: &str) -> Result<Plan, String> {
+    if spec == PERSONAL_ID {
+        return Ok(Plan::personal_brokerage());
+    }
     if let Some((file, id)) = spec.rsplit_once(':')
         && is_json(Path::new(file))
         && Path::new(file).exists()

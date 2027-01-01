@@ -88,7 +88,8 @@ fn compare_plan(
         + exact.blocked
         + exact.timeout
         + exact.graduated
-        + exact.horizon;
+        + exact.horizon
+        + exact.denied;
     assert!((total - 1.0).abs() < 1e-9, "{label}: oracle mass {total}");
     if trader.edge == 0 {
         assert!(
@@ -114,10 +115,16 @@ fn compare_plan(
             rep.joint(z);
             rep.probability(&tag("graduated"), r.frac_graduated, exact.graduated, n);
             rep.probability(&tag("horizon"), r.frac_horizon, exact.horizon, n);
+            rep.probability(&tag("denied"), r.frac_denied, exact.denied, n);
             rep.probability(&tag("paid"), r.p_paid, exact.first_pay_day.mass, n);
             let g = exact.gross_moments();
-            rep.mean(&tag("gross"), r.gross_per_purchase, g.mean(), g.var(), nf);
-            if nf >= 200.0 {
+            if rules.personal {
+                rep.mean(&tag("ev"), r.ev, g.mean(), g.var(), nf);
+                assert_eq!((r.gross_per_purchase, r.fees_per_purchase), (0.0, 0.0));
+            } else {
+                rep.mean(&tag("gross"), r.gross_per_purchase, g.mean(), g.var(), nf);
+            }
+            if nf >= 200.0 && !rules.personal {
                 let se = r.ev_se.max((exact.net_sq / nf).sqrt());
                 let rare = 5.0 * exact.net_max / nf;
                 rep.close(&tag("ev"), r.ev, exact.net, 5.0 * se + rare + 1e-6);
@@ -433,8 +440,10 @@ fn random_evaluations_match_exact_results_3() {
     random_evaluations(2);
 }
 
-fn random_funded_accounts(shard: i64) {
+/// With `denials`, the firm does not honor every payout.
+fn random_funded_accounts(shard: i64, denials: bool) {
     let mut rep = Report::default();
+    let mut honor = Pick(0x8CB9_2BA7_2F3D_8DD7 ^ shard as u64);
     let n = paths(40_000);
     let mut pick = Pick(0xD1B5_4A32_D192_ED03 ^ shard as u64);
     for case in shard * CASES..(shard + 1) * CASES {
@@ -501,6 +510,9 @@ fn random_funded_accounts(shard: i64) {
         r.lifetime_cap = pick.of(&[0, 0, 0, 250 * USD]);
         r.monthly_cap = pick.of(&[0, 0, 0, 200 * USD]);
         r.new_profit_share = pick.of(&[None, None, None, Some((1, 2)), Some((1, 1))]);
+        if denials {
+            r.honor = honor.of(&[0.0, 0.3, 0.5, 0.8, 0.95]);
+        }
         compare(
             &mut rep,
             &format!("case {case}: {r:?} {trader:?}"),
@@ -515,17 +527,94 @@ fn random_funded_accounts(shard: i64) {
 
 #[test]
 fn random_funded_accounts_match_exact_results_1() {
-    random_funded_accounts(0);
+    random_funded_accounts(0, false);
 }
 
 #[test]
 fn random_funded_accounts_match_exact_results_2() {
-    random_funded_accounts(1);
+    random_funded_accounts(1, false);
 }
 
 #[test]
 fn random_funded_accounts_match_exact_results_3() {
-    random_funded_accounts(2);
+    random_funded_accounts(2, false);
+}
+
+#[test]
+fn random_accounts_with_denied_payouts_match_exact_results_1() {
+    random_funded_accounts(3, true);
+}
+
+#[test]
+fn random_accounts_with_denied_payouts_match_exact_results_2() {
+    random_funded_accounts(4, true);
+}
+
+/// The shortcuts of the fast engine jump to the end of a corridor, where a payout follows. The firm
+/// can deny that one as well.
+#[test]
+fn denied_payouts_match_exact_results_on_every_shortcut() {
+    let mut rep = Report::default();
+    let n = paths(40_000);
+    let mut sd = 10_000;
+    for trail in [Trail::Static, Trail::Eod, Trail::Intraday] {
+        for (stop, tpd, max_days, dd) in [(1, 1, 12, 200), (1, 2, 8, 200), (3, 2, 7, 900)] {
+            for (cap, day_cap) in [(None, 0), (Some(0), 0), (None, 100 * USD)] {
+                for honor in [0.6, 0.0] {
+                    let mut r = Rules::funded(dd * USD);
+                    (r.trail, r.cap, r.day_cap) = (trail, cap, day_cap);
+                    r.honor = honor;
+                    r.pay_min = 100 * USD;
+                    let mut trader = Trader::coin(tpd);
+                    (trader.stop, trader.target, trader.max_days) = (stop, stop, max_days);
+                    sd += 1;
+                    compare(
+                        &mut rep,
+                        &format!(
+                            "{trail:?} {stop}:{stop} tpd={tpd} cap={cap:?} day cap={day_cap} honor={honor}"
+                        ),
+                        &r,
+                        &trader,
+                        n,
+                        sd,
+                    );
+                }
+            }
+        }
+    }
+    rep.finish("denied payouts");
+}
+
+/// The trader's own account, with every combination of what the trader brings. Nothing ends it
+/// early, and the whole distribution of the final balance is exact.
+#[test]
+fn personal_accounts_match_exact_results() {
+    let mut rep = Report::default();
+    let n = paths(40_000);
+    let mut sd = 12_000;
+    for (stop, target, tpd, max_days) in [(1, 1, 1, 40), (1, 1, 4, 23), (3, 2, 3, 9), (2, 5, 1, 12)]
+    {
+        for (edge, cost) in [(0, 0), (0, 1_250), (20 * USD, 500), (-30 * USD, 0)] {
+            for (profit_stop, loss_stop) in [(0, 0), (150 * USD, 0), (100 * USD, 200 * USD)] {
+                let mut trader = Trader::coin(tpd);
+                (trader.stop, trader.target, trader.max_days) = (stop, target, max_days);
+                (trader.edge, trader.cost) = (edge, cost);
+                (trader.profit_stop, trader.loss_stop) = (profit_stop, loss_stop);
+                sd += 1;
+                compare(
+                    &mut rep,
+                    &format!(
+                        "{stop}:{target} tpd={tpd} edge={edge} cost={cost} stops={profit_stop}/{loss_stop}"
+                    ),
+                    &Rules::personal(),
+                    &trader,
+                    n,
+                    sd,
+                );
+            }
+        }
+    }
+    rep.finish("personal accounts");
 }
 
 /// Funded accounts simple enough for the precomputed corridor tables.

@@ -28,7 +28,7 @@ The trader picks a direction once per day and is right with probability `p_corre
 
 ### `script`
 
-Plays a list of daily results. There is no randomness, so there is only one path. Use it with `trace=1` to see day by day what a rule does.
+Plays a list of daily results. There is no randomness, so there is only one path. The exception is a plan with an `honor_prob` between 0 and 1, where chance decides which payouts the firm pays. Use it with `trace=1` to see day by day what a rule does.
 
 ### `StochasticVolModel`
 

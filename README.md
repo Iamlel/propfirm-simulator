@@ -53,6 +53,8 @@ tool and a Rust library.
 - The rules of a firm are data. One simulator runs every contract, from static to intraday trailing drawdown, with daily limits, consistency rules, payout caps and profit splits.
 - Coupons are part of the price, for every bill or for the first month only.
 - Values that a firm doesn't publish are marked as assumed, so you can see what a result rests on.
+- A firm that doesn't always pay can be simulated too, with a probability that it honors a payout.
+- The same strategy can trade a personal brokerage account without any rules, as a baseline for the firms.
 - Any rule can be replaced for one run, to compare two readings of a contract.
 - Five price models are included: brackets, sessions, fixed scripts, changing volatility and recorded bars. You can add your own models and strategies in Rust.
 - The same seed gives the same result, with any number of threads.
@@ -107,6 +109,7 @@ repository. [Firm files](docs/file-formats.md#firm-files) shows how to write the
 | Command | What it does |
 |---|---|
 | `run <plan> <strategy>` | Simulates many purchases of one plan and prints the figures |
+| `sweep-honor <plan> <strategy>` | Runs one plan with several probabilities that the firm really pays |
 | `list-plans <file or directory>` | Prints the plans of firm files, one per line, in the form that `run` accepts |
 | `inspect-rules <plan>` | Prints every rule of one plan |
 | `validate-plan <file or directory>` | Checks firm files and plan files |
@@ -122,12 +125,20 @@ propfirm-simulator run firm.json:some.plan.50k my.strategy coupon=none
 propfirm-simulator run firm.json:some.plan.50k my.strategy phase2.floor_cap=none
 ```
 
+Write `personal` instead of a plan to trade your own account at a broker, with the
+same strategy but without the rules and fees of a firm. Compare `ev_per_day`,
+because the accounts last differently long:
+
+```bash
+propfirm-simulator run personal my.strategy paths=200000
+```
+
 `propfirm-simulator --help` lists all options.
 
 <details>
 <summary>In scripts and with AI agents</summary>
 
-- `run`, `list-plans` and `inspect-rules` accept `--json`. Stdout then has nothing but JSON. Warnings and errors go to stderr.
+- `run`, `sweep-honor`, `list-plans` and `inspect-rules` accept `--json`. Stdout then has nothing but JSON. Warnings and errors go to stderr.
 - `csv=<file>` appends the figures of a run to a CSV file. Give each run its own `id=...`, so that you can tell the rows apart.
 - The exit code is `0` for success, `1` when `validate-plan` or `gates` found a problem, and `2` for wrong usage or invalid input.
 - [AGENTS.md](AGENTS.md) tells an agent how to use the tool and how to change the code.
@@ -179,6 +190,7 @@ its own settings, so the funded account can work differently from the evaluation
 | Too large a day raises the target, or ends the evaluation | `cons_action = extend`, `fail` |
 | A payout moves the floor, or leaves it | `payout.floor_after = 100`, `none` |
 | A coupon for every bill, or for the first one only | `fee.coupon = 90%`, `90%,0%` |
+| After a denied payout the trader can buy a new account, or is banned from the firm | `payout.denial_bans = 0`, `1`, with `payout.honor_prob = 0.9` |
 
 [Firm rules](docs/firm-rules.md) has the rest: prices and coupons, what happens
 with values that a firm doesn't state, and how to compare two readings.
@@ -210,7 +222,7 @@ stateDiagram-v2
     Evaluation --> Lost: drawdown floor or hard daily limit
     Funded --> Lost: drawdown floor or hard daily limit
     Evaluation --> Ended: out of time, or a day too large
-    Funded --> Ended: last payout, or end of the simulated days
+    Funded --> Ended: last payout, a denied one, or end of the simulated days
 ```
 
 The rules are applied outside of the strategy and the price model, so neither of

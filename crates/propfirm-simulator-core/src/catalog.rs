@@ -23,6 +23,10 @@
 //! Except for a shared ladder or tier list, the outer array always has exactly one entry per
 //! size, also in a template with a single size. Anything else is an error.
 //!
+//! ## Values for the whole firm
+//! `payout` at the top of the file has the values of `honor_prob` and `denial_bans` for every
+//! plan. A phase that states them itself replaces them.
+//!
 //! ## Unconfirmed and unsupported values
 //! `"?"` marks a value the firm has not confirmed. It is replaced by a fallback, and the
 //! field is listed in [`Plan::assumed`] with [`Plan::complete`] set to `0`. Values of the wrong
@@ -132,13 +136,16 @@ fn expand_firm_value(root: &Value, source_name: &str) -> Result<FirmCatalog, Cor
         })?),
     };
 
+    let honor = firm_honor(obj.get("payout"))
+        .map_err(|msg| catalog_err(source_name, &format!("'payout' {msg}")))?;
+
     let plans_arr = obj["plans"]
         .as_array()
         .ok_or_else(|| catalog_err(source_name, "'plans' must be an array"))?;
 
     let mut plans = Vec::new();
     for plan_val in plans_arr {
-        expand_plan_template(plan_val, &firm, max_funded, source_name, &mut plans)?;
+        expand_plan_template(plan_val, &firm, max_funded, honor, source_name, &mut plans)?;
     }
     let mut seen = HashSet::new();
     for plan in &plans {
@@ -157,6 +164,40 @@ fn expand_firm_value(root: &Value, source_name: &str) -> Result<FirmCatalog, Cor
         captured,
         plans,
     })
+}
+
+/// Whether the firm pays what its rules promise. Plans without own values use these.
+#[derive(Clone, Copy)]
+struct FirmHonor {
+    honor_prob: Field<f64>,
+    denial_bans: Field<bool>,
+}
+
+/// Reads the `payout` object at the top of a firm file.
+fn firm_honor(node: Option<&Value>) -> Result<FirmHonor, String> {
+    let mut honor = FirmHonor {
+        honor_prob: Field::Absent,
+        denial_bans: Field::Absent,
+    };
+    let map = match node {
+        None | Some(Value::Null) => return Ok(honor),
+        Some(Value::Object(map)) => map,
+        Some(other) => return Err(format!("must be an object, got {other}")),
+    };
+    for (key, v) in map {
+        match key.as_str() {
+            "honor_prob" => {
+                honor.honor_prob = Field::read(v, as_share)
+                    .ok_or_else(|| format!("needs a share between 0 and 1 as {key}, got {v}"))?;
+            }
+            "denial_bans" => {
+                honor.denial_bans = Field::read(v, Value::as_bool)
+                    .ok_or_else(|| format!("needs true or false as {key}, got {v}"))?;
+            }
+            _ => return Err(format!("has the unknown key '{key}'")),
+        }
+    }
+    Ok(honor)
 }
 
 /// Keys of a plan template.
@@ -259,6 +300,7 @@ fn expand_plan_template(
     plan_val: &Value,
     firm: &str,
     max_funded: Option<i64>,
+    honor: FirmHonor,
     source_name: &str,
     out: &mut Vec<Plan>,
 ) -> Result<(), CoreError> {
@@ -306,6 +348,7 @@ fn expand_plan_template(
                 firm,
                 size,
                 max_funded,
+                honor,
                 SizeIndex { i, n: sizes.len() },
                 source_name,
             )?;
@@ -332,12 +375,14 @@ fn expand_plan_template(
 }
 
 /// Builds the plan for one size of a template whose option is already applied.
+#[allow(clippy::too_many_arguments)]
 fn build_plan(
     tpl: &Value,
     id: &str,
     firm: &str,
     size: f64,
     max_funded: Option<i64>,
+    honor: FirmHonor,
     pick: SizeIndex,
     source_name: &str,
 ) -> Result<Plan, CoreError> {
@@ -345,6 +390,7 @@ fn build_plan(
         source_name,
         id,
         size,
+        honor,
     };
     let mut assumed: Vec<String> = Vec::new();
 
@@ -401,6 +447,8 @@ struct PlanSource<'a> {
     id: &'a str,
     /// Nominal account size in USD.
     size: f64,
+    /// Values for the whole firm.
+    honor: FirmHonor,
 }
 
 impl PlanSource<'_> {
@@ -421,6 +469,23 @@ enum Field<T> {
 }
 
 impl<T> Field<T> {
+    /// Reads a value. `None` means that `parse` does not accept it.
+    fn read(v: &Value, parse: impl Fn(&Value) -> Option<T>) -> Option<Self> {
+        match v {
+            Value::Null => Some(Self::Absent),
+            v if is_unknown(v) => Some(Self::Unconfirmed),
+            v => parse(v).map(Self::Known),
+        }
+    }
+
+    /// The value, or `other` where there is none.
+    fn or(self, other: Self) -> Self {
+        match self {
+            Self::Absent => other,
+            stated => stated,
+        }
+    }
+
     /// The value, `absent` for "no such rule", or `fallback` for an unconfirmed one. The last case
     /// is recorded in `assumed` under `label`.
     fn resolve(self, absent: T, fallback: T, label: String, assumed: &mut Vec<String>) -> T {
@@ -508,14 +573,8 @@ impl<'a> Section<'a> {
         expected: &str,
         parse: impl Fn(&Value) -> Option<T>,
     ) -> Result<Field<T>, CoreError> {
-        match self.per_size(key)? {
-            Value::Null => Ok(Field::Absent),
-            v if is_unknown(v) => Ok(Field::Unconfirmed),
-            v => match parse(v) {
-                Some(t) => Ok(Field::Known(t)),
-                None => Err(self.err(key, &format!("must be {expected}, got {v}"))),
-            },
-        }
+        let v = self.per_size(key)?;
+        Field::read(v, parse).ok_or_else(|| self.err(key, &format!("must be {expected}, got {v}")))
     }
 
     fn num(&self, key: &str) -> Result<Field<f64>, CoreError> {
@@ -800,7 +859,8 @@ fn build_phase(
     let rows = contract_rows(s, assumed)?;
     let target = match kind {
         PhaseKind::Eval => s.positive("target")?,
-        PhaseKind::Funded => s.num("target")?,
+        // `kind` above only accepts the two kinds that a firm can sell.
+        PhaseKind::Funded | PhaseKind::Personal => s.num("target")?,
     };
     let target = match (kind, target) {
         (PhaseKind::Eval, Field::Absent) => {
@@ -897,7 +957,7 @@ fn build_phase(
         (PhaseKind::Eval, Some(_)) => {
             return Err(s.err("payout", "is not allowed in an evaluation phase"));
         }
-        (PhaseKind::Funded, node) => {
+        (PhaseKind::Funded | PhaseKind::Personal, node) => {
             let section = Section::new(node, &s.tag("payout"), s.pick, s.src)?;
             build_payout(&section, &floor, assumed)?
         }
@@ -955,6 +1015,8 @@ fn build_payout(
         "lifetime_cap",
         "monthly_cap",
         "new_profit_share",
+        "honor_prob",
+        "denial_bans",
     ])?;
     let dd = floor.dd;
 
@@ -1052,6 +1114,16 @@ fn build_payout(
     let new_profit_share =
         s.num("new_profit_share")?
             .resolve(0.0, 0.0, s.tag("new_profit_share"), assumed);
+    let honor_prob = s
+        .scalar("honor_prob", "a share between 0 and 1", as_share)?
+        .or(s.src.honor.honor_prob)
+        .resolve(1.0, 1.0, s.tag("honor_prob"), assumed);
+    let denial_bans = s.flag("denial_bans")?.or(s.src.honor.denial_bans).resolve(
+        false,
+        false,
+        s.tag("denial_bans"),
+        assumed,
+    );
 
     Ok(PayoutRule {
         min_days,
@@ -1079,6 +1151,8 @@ fn build_payout(
         lifetime_cap,
         monthly_cap,
         new_profit_share,
+        honor_prob,
+        denial_bans,
     })
 }
 
@@ -1245,6 +1319,11 @@ fn set_path(obj: &mut Value, path: &str, value: Value) -> Result<(), String> {
 /// Whether the value is `"?"`.
 fn is_unknown(v: &Value) -> bool {
     v.as_str() == Some("?")
+}
+
+/// The value as a share.
+fn as_share(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|x| (0.0..=1.0).contains(x))
 }
 
 /// The value as a whole number of days or payouts.
